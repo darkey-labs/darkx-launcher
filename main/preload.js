@@ -10,7 +10,8 @@ const on = (ch) => (cb) => {
 
 contextBridge.exposeInMainWorld('api', {
   state: call('state'),
-  win: { min: call('win:min'), max: call('win:max'), close: call('win:close') },
+  win: { min: call('win:min'), max: call('win:max'), close: call('win:close'), active: call('win:active') },
+  mcSounds: call('audio:mcSounds'),
   external: call('external'),
   saveSettings: call('settings:save'),
   pickBgMedia: call('settings:pickBg'),
@@ -59,13 +60,11 @@ contextBridge.exposeInMainWorld('api', {
   importPick: call('import:pick'),
   importRun: call('import:run'),
   importCancel: call('import:cancel'),
-  packInspect: call('pack:inspect'),
-  packExportFile: call('pack:exportFile'),
-  packShareCode: call('pack:shareCode'),
-  packPickFile: call('pack:pickFile'),
-  packFetchCode: call('pack:fetchCode'),
-  packImportFile: call('pack:importFile'),
+  packSummary: call('pack:summary'),
+  packExport: call('pack:export'),
+  packPublish: call('pack:publish'),
   packImportCode: call('pack:importCode'),
+  packImportFile: call('pack:importFile'),
   serverAdd: call('servers:add'),
   serverRemove: call('servers:remove'),
   serverSelect: call('servers:select'),
@@ -79,11 +78,12 @@ contextBridge.exposeInMainWorld('api', {
   onExit: on('ev:exit'),
   onMs: on('ev:ms'),
   onImport: on('ev:import'),
-  onPack: on('ev:pack'),
+  onPackProgress: on('ev:pack'),
   onMod: on('ev:mod'),
   onAiProgress: on('ev:ai-progress'),
   onAiStep: on('ev:ai-step'),
   onUpdate: on('ev:update'),
   onUpdateProgress: on('ev:update-progress'),
-  onUpdateError: on('ev:update-error')
+  onUpdateError: on('ev:update-error'),
+  onWinFocus: on('ev:win-focus')
 });

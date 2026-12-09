@@ -365,6 +365,16 @@ function openWizard(step, arg) {
     });
     name.addEventListener('input', paintPreview);
 
+    const paintBadge = () => {
+      const cur = LOADERS.find((l) => l.id === loader) || LOADERS[0];
+      const sub = (loader === 'dx' && sel.value === '1.8.9') ? '+ Forge' : cur.sub;
+      loaderBadge.textContent = '';
+      loaderBadge.append(
+        h('span', { class: 'text-[12px] font-bold text-ink leading-tight' }, cur.title),
+        h('span', { class: 'text-[11px] text-dim font-normal leading-tight' }, sub)
+      );
+    };
+
     const fillVersions = () => {
       const prev = sel.value || S.defaultMc;
       sel.textContent = '';
@@ -372,7 +382,7 @@ function openWizard(step, arg) {
         if (loader === 'dx') return S.darkxVersions.includes(v.id);
         if (loader === 'fabric') return v.fabric;
         if (loader === 'neoforge') return /^1\.(20\.[2-9]|21(\.|$))/.test(v.id);
-        if (loader === 'forge') return /^1\.(1[2-9]|20|21)/.test(v.id);
+        if (loader === 'forge') return /^1\.(8\.9|1[2-9]|20|21)/.test(v.id);
         return true;
       });
       const fallback = list.length ? list : S.darkxVersions.map((id) => ({ id }));
@@ -381,7 +391,10 @@ function openWizard(step, arg) {
       }
       const cur = LOADERS.find((l) => l.id === loader) || LOADERS[0];
       verSub.textContent = T('Показаны только те версии, которые совместимы с выбранным модлоадером (' + cur.title + ')');
+      paintBadge();
     };
+
+    sel.addEventListener('change', paintBadge);
 
     const paintLoaders = () => {
       loaderRow.textContent = '';
@@ -395,12 +408,7 @@ function openWizard(step, arg) {
           onclick: () => { loader = l.id; paintLoaders(); fillVersions(); }
         }, h('img', { src: l.icon, alt: l.title, draggable: 'false', class: 'w-6 h-6 object-contain pixel-img' })));
       }
-      const cur = LOADERS.find((l) => l.id === loader) || LOADERS[0];
-      loaderBadge.textContent = '';
-      loaderBadge.append(
-        h('span', { class: 'text-[12px] font-bold text-ink leading-tight' }, cur.title),
-        h('span', { class: 'text-[11px] text-dim font-normal leading-tight' }, cur.sub)
-      );
+      paintBadge();
     };
 
     paintLoaders();
@@ -414,12 +422,15 @@ function openWizard(step, arg) {
         make.disabled = true;
         const instName = name.value.trim() || ('Сборка ' + sel.value);
         const isDx = loader === 'dx';
-        const isFab = loader === 'dx' || loader === 'fabric';
+        const is189 = sel.value === '1.8.9';
+        const isFab = (isDx && !is189) || loader === 'fabric';
+        const isForge = loader === 'forge' || (isDx && is189);
         const s = await act(api.createInstance, {
           name: instName,
           mc: sel.value,
           loader,
           fabric: isFab,
+          forge: isForge,
           darkx: isDx,
           banner: customBanner,
           icon: customIcon

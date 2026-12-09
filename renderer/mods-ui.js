@@ -116,7 +116,7 @@ async function modsLoadCats() {
 
 function pickProfile(then) {
   const rows = S.instances.map((i) => {
-    const ok = !!i.fabric;
+    const ok = !!(i.fabric || i.forge);
     return h('button', { class: 'card p-3 flex items-center gap-3 text-left ' + (ok ? 'hover:bg-raise cursor-pointer' : 'opacity-40 cursor-default'),
       disabled: !ok, onclick: async () => {
         closeModal();
@@ -125,7 +125,7 @@ function pickProfile(then) {
       } },
     h('div', { class: 'w-9 h-9 shrink-0', html: LOGO }),
     h('div', { class: 'flex-1 min-w-0' }, h('div', { class: 'font-bold truncate' }, i.name),
-      h('div', { class: 'text-[11px] text-dim' }, 'Minecraft ' + i.mc + (i.fabric ? ' · Fabric' : ' · без Fabric — моды не заработают'))));
+      h('div', { class: 'text-[11px] text-dim' }, 'Minecraft ' + i.mc + (i.fabric ? ' · Fabric' : i.forge ? ' · Forge' : ' · без модлоадера — моды не заработают'))));
   });
   modal('В какой профиль ставить?', h('div', { class: 'flex flex-col gap-2 max-h-[50vh] overflow-y-auto' }, rows), (c) => [h('button', { class: 'btn', onclick: c }, 'Отмена')]);
 }
@@ -133,7 +133,7 @@ function pickProfile(then) {
 function modsInstall(m) {
   const inst = modsInstance();
   if (!inst) { pickProfile(() => modsInstall(m)); return; }
-  if (!inst.fabric && inst.loaderOrigin !== 'forge' && inst.loaderOrigin !== 'neoforge') {
+  if (!inst.fabric && !inst.forge && inst.loaderOrigin !== 'forge' && inst.loaderOrigin !== 'neoforge') {
     toast('В профиле «' + inst.name + '» нет модлоадера — выбери другой профиль', 'bad');
     return;
   }
@@ -470,7 +470,7 @@ function renderAiInstanceBadge(targetInst) {
   const liveInst = S && S.instances ? S.instances.find((x) => x.id === targetInst.id) : null;
   const customImg = (liveInst && (liveInst.icon || liveInst.banner)) || (targetInst.icon && !String(targetInst.icon).startsWith('assets/') ? targetInst.icon : null);
   const mcVer = (liveInst && liveInst.mc) || targetInst.mc || '1.21.11';
-  const loaderLabel = targetInst.loaderLabel || (liveInst && liveInst.fabric ? 'Fabric' : 'Vanilla');
+  const loaderLabel = targetInst.loaderLabel || (liveInst && liveInst.fabric ? 'Fabric' : liveInst && liveInst.forge ? 'Forge' : 'Vanilla');
 
   const avatarNode = customImg
     ? h('img', {

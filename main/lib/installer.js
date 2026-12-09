@@ -33,11 +33,22 @@ async function downloadAll(files, emit, signal) {
   };
   await http.pool(files, 16, async (f) => {
     aborted(signal);
-    if (fs.existsSync(f.dest) && (!f.size || fs.statSync(f.dest).size === f.size)) {
+    if (fs.existsSync(f.dest) && (f.size ? fs.statSync(f.dest).size === f.size : fs.statSync(f.dest).size > 0)) {
       tick(f.size || 0);
       return;
     }
-    await http.download(f.url, f.dest, { sha1: f.sha1, size: f.size, onBytes: tick });
+    const urls = [f.url].concat(f.fallbackUrls || []).filter(Boolean);
+    let lastErr;
+    for (const u of urls) {
+      try {
+        await http.download(u, f.dest, { sha1: f.sha1, size: f.size, onBytes: tick });
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (lastErr) throw lastErr;
   });
   if (emit) emit(total, total);
 }
@@ -78,6 +89,9 @@ async function prepare(inst, cfg, emit, signal) {
     const loader = (inst.loader && /^\d+\.\d+/.test(String(inst.loader))) ? inst.loader : (await V.latestLoader(inst.mc));
     say(0, 'Fabric Loader ' + loader);
     versionId = await V.installFabricProfile(inst.mc, loader);
+  } else if (inst.forge || (inst.darkx !== false && inst.mc === '1.8.9')) {
+    say(0, 'Forge ' + inst.mc);
+    versionId = await V.installForgeProfile(inst.mc, inst.loader);
   }
   const version = await V.resolve(versionId);
   const clientJar = hasCustomJar ? inst.customJar : P.versions(version.jarId, version.jarId + '.jar');
@@ -136,22 +150,23 @@ async function prepare(inst, cfg, emit, signal) {
   if (inst.fabric) {
     say(4, 'Fabric API');
     notes.push('Fabric API: ' + (await mods.ensureFabricApi(modsDir, inst.mc)));
-    if (inst.darkx !== false) {
-      const supported = cfg.darkxMcVersions || [];
-      if (supported.length && !supported.includes(inst.mc)) {
-        notes.push('DarkX Visuals: нет сборки для ' + inst.mc + ' (есть: ' + supported.join(', ') + ')');
-      } else {
-        say(4, 'DarkX Visuals');
-        // сначала самый свежий jar из релизов, зашитая ссылка из настроек — запасной вариант (если совпадает версия)
-        let latest = null;
-        try { latest = await releases.clientAsset(cfg, inst.mc); } catch (_) { /* возьмём ссылку из настроек */ }
-        const fallbackUrl = (cfg.darkxClientUrls && cfg.darkxClientUrls[inst.mc])
-          || ((!cfg.defaultMcVersion || inst.mc === cfg.defaultMcVersion) ? cfg.darkxClientUrl : '');
-        const url = latest ? latest.url : fallbackUrl;
-        const r = await mods.ensureClient(modsDir, url, cfg.darkxClientFile || 'darkx-visuals.jar');
-        notes.push(r.status === 'skipped' ? 'DarkX Visuals: релиз для ' + inst.mc + ' ещё не загружен на GitHub'
-          : 'DarkX Visuals: ' + r.status + ' (' + (latest ? 'релиз ' + latest.tag : 'ссылка из настроек') + ')');
-      }
+  }
+  const hasModLoader = Boolean(inst.fabric || inst.forge || (inst.darkx !== false && inst.mc === '1.8.9'));
+  if (hasModLoader && inst.darkx !== false) {
+    const supported = cfg.darkxMcVersions || [];
+    if (supported.length && !supported.includes(inst.mc)) {
+      notes.push('DarkX Visuals: нет сборки для ' + inst.mc + ' (есть: ' + supported.join(', ') + ')');
+    } else {
+      say(4, 'DarkX Visuals');
+      // сначала самый свежий jar из релизов, зашитая ссылка из настроек — запасной вариант (если совпадает версия)
+      let latest = null;
+      try { latest = await releases.clientAsset(cfg, inst.mc); } catch (_) { /* возьмём ссылку из настроек */ }
+      const fallbackUrl = (cfg.darkxClientUrls && cfg.darkxClientUrls[inst.mc])
+        || ((!cfg.defaultMcVersion || inst.mc === cfg.defaultMcVersion) ? cfg.darkxClientUrl : '');
+      const url = latest ? latest.url : fallbackUrl;
+      const r = await mods.ensureClient(modsDir, url, cfg.darkxClientFile || 'darkx-visuals.jar');
+      notes.push(r.status === 'skipped' ? 'DarkX Visuals: релиз для ' + inst.mc + ' ещё не загружен на GitHub'
+        : 'DarkX Visuals: ' + r.status + ' (' + (latest ? 'релиз ' + latest.tag : 'ссылка из настроек') + ')');
     }
   }
   return { version, javaBin, libs, clientJar, nativesDir, instDir, notes };

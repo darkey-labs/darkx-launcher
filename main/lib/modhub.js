@@ -8,7 +8,7 @@ const P = require('./paths');
 
 const MR = 'https://api.modrinth.com/v2';
 const CF = 'https://api.curseforge.com/v1';
-const CF_GAME = 432, CF_MODS = 6, CF_FABRIC = 4;
+const CF_GAME = 432, CF_MODS = 6, CF_FORGE = 1, CF_FABRIC = 4;
 const MR_UA = 'darkey-labs/darkx-launcher/1.0.9 (https://github.com/darkey-labs/darkx)';
 
 const MR_SORT = { relevance: 'relevance', downloads: 'downloads', newest: 'newest', updated: 'updated', follows: 'follows' };
@@ -105,6 +105,7 @@ async function search(opts, key) {
     if (opts.query) q.push('searchFilter=' + encodeURIComponent(opts.query));
     if (opts.mc) q.push('gameVersion=' + encodeURIComponent(opts.mc));
     if (opts.loader === 'fabric') q.push('modLoaderType=' + CF_FABRIC);
+    else if (opts.loader === 'forge') q.push('modLoaderType=' + CF_FORGE);
     if (opts.categories && opts.categories.length) q.push('categoryIds=' + encodeURIComponent('[' + opts.categories.slice(0, 10).join(',') + ']'));
     const r = await cfJson(CF + '/mods/search?' + q.join('&'), key);
     return {
@@ -210,7 +211,9 @@ async function mrResolve(projectIdOrSlug, mc, loader) {
 
 async function cfResolve(modId, mc, loader, key) {
   needKey(key);
-  const q = '?gameVersion=' + encodeURIComponent(mc) + (loader === 'fabric' ? '&modLoaderType=' + CF_FABRIC : '') + '&pageSize=30';
+  const q = '?gameVersion=' + encodeURIComponent(mc)
+    + (loader === 'fabric' ? '&modLoaderType=' + CF_FABRIC : loader === 'forge' ? '&modLoaderType=' + CF_FORGE : '')
+    + '&pageSize=30';
   const r = await cfJson(CF + '/mods/' + encodeURIComponent(modId) + '/files' + q, key);
   const files = (r.data || []).filter((f) => f.isAvailable !== false);
   if (!files.length) {
@@ -300,7 +303,7 @@ function installed(inst) {
 function resolveInstanceModloader(inst) {
   if (!inst) return 'fabric';
   const orig = String(inst.loaderOrigin || '').toLowerCase();
-  if (orig === 'forge') return 'forge';
+  if (orig === 'forge' || inst.forge || (!inst.fabric && inst.mc === '1.8.9' && orig === 'dx')) return 'forge';
   if (orig === 'neoforge') return 'neoforge';
   if (inst.fabric || orig === 'dx' || orig === 'fabric') return 'fabric';
   return 'vanilla';

@@ -41,8 +41,7 @@ const ICON = {
   arrowLeft: '<path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   stopSq: '<rect x="7" y="7" width="10" height="10" rx="2.2" fill="currentColor"/>',
   send: '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4 18-7z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
-  share: '<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="2.7"/><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="19" r="2.7"/><path d="M8.5 10.7l7-4.4M8.5 13.3l7 4.4"/></g>',
-  copy: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 3h9A1.5 1.5 0 0 1 14.5 4.5V5"/></g>'
+  share: '<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 13.3l7.4 4.4M15.7 6.3l-7.4 4.4"/></g>'
 };
 
 const svg = (name, size = 20, cls = '') => h('span', { class: 'inline-grid place-items-center shrink-0 ' + cls, style: 'width:' + size + 'px;height:' + size + 'px',
@@ -162,6 +161,7 @@ function toast(text, kind) {
   const color = kind === 'bad' ? 'border-bad/60 text-bad' : kind === 'ok' ? 'border-ok/60 text-ok' : 'border-line text-ink';
   const t = h('div', { class: 'fade-in card px-4 py-3 max-w-sm text-[12px] ' + color }, text);
   $('#toasts').append(t);
+  if (kind === 'ok' && typeof DXAudio !== 'undefined') DXAudio.playSfx('orb');
   setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3500);
 }
 
@@ -200,6 +200,7 @@ function modal(title, body, actions, width) {
     body, actions ? h('div', { class: 'flex justify-end gap-2' }, actions(close)) : null);
   root.textContent = '';
   root.append(h('div', { class: 'fixed inset-0 z-40 bg-black/80 grid place-items-center', onmousedown: (e) => { if (e.target === e.currentTarget) close(); } }, box));
+  if (typeof DXAudio !== 'undefined') DXAudio.playSfx('pop');
   return close;
 }
 
@@ -215,6 +216,7 @@ function popover(anchor, build, { place = 'below', align = 'left', width } = {})
   closePop = close;
   box.append(...[].concat(build(close)).flat(Infinity).filter((x) => x != null && x !== false)); // build может вернуть вложенные массивы (списки аккаунтов, профилей)
   document.body.append(box);
+  if (typeof DXAudio !== 'undefined') DXAudio.playSfx('pop');
   const w = width || Math.max(r.width, 240);
   box.style.width = w + 'px';
   let left = align === 'right' ? r.right - w : r.left;
@@ -295,8 +297,9 @@ function instLoaderId(inst) {
   if (inst.loaderOrigin && LOADER_ICONS[inst.loaderOrigin]) return inst.loaderOrigin;
   if (inst.loader && LOADER_ICONS[inst.loader]) return inst.loader;
   if (inst.kind === 'standard') return 'dx';
-  if (inst.fabric && inst.darkx !== false && S && S.darkxVersions && S.darkxVersions.includes(inst.mc)) return 'dx';
+  if ((inst.fabric || inst.forge) && inst.darkx !== false && S && S.darkxVersions && S.darkxVersions.includes(inst.mc)) return 'dx';
   if (inst.fabric) return 'fabric';
+  if (inst.forge) return 'forge';
   return 'vanilla';
 }
 
@@ -330,4 +333,636 @@ function fmtLastPlayed(ts) {
   }
   return d.toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'long' });
 }
+
+// ============================================================ загрузочный экран с шайн-логотипом
+
+const DXSplash = (() => {
+  let root = null;
+  let shownAt = 0;
+  let hiding = false;
+
+  function ensureStyles() {
+    if (document.getElementById('darkx-fx-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'darkx-fx-styles';
+    style.textContent = `
+      @keyframes dxLogoBurn {
+        0%, 100% { filter: drop-shadow(0 0 14px rgba(196, 196, 210, 0.34)) drop-shadow(0 0 34px rgba(152, 152, 166, 0.16)); opacity: 0.94; }
+        50% { filter: drop-shadow(0 0 22px rgba(235, 235, 245, 0.54)) drop-shadow(0 0 46px rgba(182, 182, 198, 0.28)); opacity: 1; }
+      }
+      @keyframes dxSplashHaloPulse {
+        0%, 100% { transform: scale(0.95); opacity: 0.45; }
+        50% { transform: scale(1.06); opacity: 0.8; }
+      }
+      @keyframes dxSplashBar {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(220%); }
+      }
+      #dx-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: radial-gradient(circle at 50% 44%, #141418 0%, #09090b 55%, #040405 100%);
+        opacity: 1;
+        transform: scale(1);
+        transition: opacity 420ms cubic-bezier(.22, 1, .36, 1), transform 420ms cubic-bezier(.22, 1, .36, 1);
+        user-select: none;
+        pointer-events: all;
+      }
+      #dx-splash.is-leaving {
+        opacity: 0;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .dx-splash-logo-wrap {
+        position: relative;
+        width: 122px;
+        height: 122px;
+        display: grid;
+        place-items: center;
+      }
+      .dx-splash-halo {
+        position: absolute;
+        inset: -24px;
+        border-radius: 9999px;
+        background: radial-gradient(circle, rgba(210, 210, 222, 0.24) 0%, rgba(140, 140, 152, 0.08) 50%, transparent 74%);
+        filter: blur(14px);
+        animation: dxSplashHaloPulse 2.3s ease-in-out infinite;
+        pointer-events: none;
+      }
+      .dx-splash-svg {
+        position: relative;
+        z-index: 1;
+        width: 112px;
+        height: 112px;
+        animation: dxLogoBurn 2.3s ease-in-out infinite;
+      }
+      .dx-splash-bar-track {
+        width: 132px;
+        height: 2px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .dx-splash-bar-fill {
+        width: 52%;
+        height: 100%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, transparent, rgba(220, 220, 230, 0.85), transparent);
+        animation: dxSplashBar 1.25s cubic-bezier(.4, 0, .2, 1) infinite;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function greyLogoSvg() {
+    return '<svg class="dx-splash-svg" viewBox="0 0 160 160" aria-hidden="true">'
+      + '<defs>'
+      + '  <linearGradient id="dx-grey-base" x1="20" y1="20" x2="140" y2="140" gradientUnits="userSpaceOnUse">'
+      + '    <stop offset="0%" stop-color="#C8C8D0"/>'
+      + '    <stop offset="50%" stop-color="#9696A0"/>'
+      + '    <stop offset="100%" stop-color="#767680"/>'
+      + '  </linearGradient>'
+      + '  <linearGradient id="dx-grey-slash" x1="30" y1="130" x2="130" y2="30" gradientUnits="userSpaceOnUse">'
+      + '    <stop offset="0%" stop-color="#8A8A94"/>'
+      + '    <stop offset="50%" stop-color="#B4B4BE"/>'
+      + '    <stop offset="100%" stop-color="#8A8A94"/>'
+      + '  </linearGradient>'
+      + '  <linearGradient id="dx-shine-sweep" x1="-60" y1="-20" x2="50" y2="90" gradientUnits="userSpaceOnUse">'
+      + '    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>'
+      + '    <stop offset="32%" stop-color="#F4F4F8" stop-opacity="0.18"/>'
+      + '    <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.96"/>'
+      + '    <stop offset="68%" stop-color="#F4F4F8" stop-opacity="0.18"/>'
+      + '    <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>'
+      + '    <animateTransform attributeName="gradientTransform" type="translate" values="-180 -60; 250 130; 250 130" keyTimes="0; 0.72; 1" dur="2.1s" repeatCount="indefinite"/>'
+      + '  </linearGradient>'
+      + '</defs>'
+      + '<g>'
+      + '  <g fill="url(#dx-grey-base)"><circle cx="30.5" cy="30.5" r="10"/><circle cx="129.5" cy="129.5" r="10"/></g>'
+      + '  <g stroke="url(#dx-grey-base)" stroke-width="12.5" fill="none"><line x1="36" y1="36" x2="65.5" y2="65.5"/><line x1="94" y1="94" x2="124" y2="124"/></g>'
+      + '  <line x1="127.5" y1="29.5" x2="31" y2="127" stroke="url(#dx-grey-slash)" stroke-width="12.5" stroke-linecap="round"/>'
+      + '</g>'
+      + '<g>'
+      + '  <g fill="url(#dx-shine-sweep)"><circle cx="30.5" cy="30.5" r="10"/><circle cx="129.5" cy="129.5" r="10"/></g>'
+      + '  <g stroke="url(#dx-shine-sweep)" stroke-width="12.5" fill="none"><line x1="36" y1="36" x2="65.5" y2="65.5"/><line x1="94" y1="94" x2="124" y2="124"/></g>'
+      + '  <line x1="127.5" y1="29.5" x2="31" y2="127" stroke="url(#dx-shine-sweep)" stroke-width="12.5" stroke-linecap="round"/>'
+      + '</g>'
+      + '</svg>';
+  }
+
+  function mount() {
+    if (root) return;
+    ensureStyles();
+    const attach = () => {
+      if (root || !document.body) return;
+      shownAt = Date.now();
+      root = document.createElement('div');
+      root.id = 'dx-splash';
+      root.setAttribute('aria-label', 'DarkX Launcher');
+      root.innerHTML = '<div class="dx-splash-logo-wrap">'
+        + '<div class="dx-splash-halo"></div>'
+        + greyLogoSvg()
+        + '</div>'
+        + '<div style="display:flex;flex-direction:column;align-items:center;gap:10px">'
+        + '<div style="font-size:12px;font-weight:800;letter-spacing:0.32em;color:rgba(205,205,214,0.72)">DARKX</div>'
+        + '<div class="dx-splash-bar-track"><div class="dx-splash-bar-fill"></div></div>'
+        + '</div>';
+      document.body.appendChild(root);
+    };
+    if (document.body) attach();
+    else document.addEventListener('DOMContentLoaded', attach, { once: true });
+  }
+
+  function hide(minShowMs = 1550) {
+    if (!root || hiding) return;
+    hiding = true;
+    const wait = Math.max(0, minShowMs - (Date.now() - shownAt));
+    setTimeout(() => {
+      if (!root) return;
+      root.classList.add('is-leaving');
+      setTimeout(() => {
+        if (root) {
+          root.remove();
+          root = null;
+        }
+      }, 450);
+    }, wait);
+  }
+
+  return { mount, hide };
+})();
+
+DXSplash.mount();
+
+// ============================================================ аудио-движок (фоновая музыка + звуки + MC ассеты)
+
+const DXAudio = (() => {
+  let ctx = null;
+  let musicBus = null;
+  let sfxBus = null;
+  let delayNode = null;
+  let delayFilter = null;
+  let musicTimer = null;
+  let fadeStopTimer = null;
+  let musicRunning = false;
+  let stepIndex = 0;
+  let activeMusicNodes = new Set();
+
+  let musicEnabled = true;
+  let sfxEnabled = true;
+  let musicVol = 0.35;
+  let sfxVol = 0.65;
+  let winActive = typeof document !== 'undefined' ? (!document.hidden && document.hasFocus()) : true;
+
+  const mcBuffers = {};
+  let mcLoaded = false;
+
+  // Атмосферная прогрессия (Am9 -> Fmaj7 -> Dm9 -> Em7)
+  const CHORDS = [
+    { root: 110.0, notes: [220.0, 261.63, 329.63, 392.0, 493.88], arp: [440.0, 523.25, 659.25, 493.88, 659.25, 587.33, 523.25, 392.0] },
+    { root: 87.31, notes: [174.61, 220.0, 261.63, 329.63, 440.0], arp: [349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 392.0, 329.63] },
+    { root: 73.42, notes: [146.83, 174.61, 220.0, 261.63, 329.63], arp: [293.66, 349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 349.23] },
+    { root: 82.41, notes: [164.81, 196.0, 246.94, 293.66, 392.0], arp: [329.63, 392.0, 493.88, 587.33, 493.88, 392.0, 329.63, 293.66] }
+  ];
+
+  function createCtx() {
+    if (ctx) return ctx;
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    try {
+      ctx = new Ctor();
+      musicBus = ctx.createGain();
+      musicBus.gain.value = 0;
+
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.ratio.value = 3;
+      musicBus.connect(comp);
+      comp.connect(ctx.destination);
+
+      delayNode = ctx.createDelay(1.0);
+      delayNode.delayTime.value = 0.405;
+      delayFilter = ctx.createBiquadFilter();
+      delayFilter.type = 'lowpass';
+      delayFilter.frequency.value = 1450;
+      const fb = ctx.createGain();
+      fb.gain.value = 0.28;
+      delayNode.connect(delayFilter);
+      delayFilter.connect(fb);
+      fb.connect(delayNode);
+      delayFilter.connect(musicBus);
+
+      sfxBus = ctx.createGain();
+      sfxBus.gain.value = 1;
+      sfxBus.connect(ctx.destination);
+    } catch (_) {
+      ctx = null;
+    }
+    return ctx;
+  }
+
+  function targetMusicGain() {
+    if (!musicEnabled || !winActive || musicVol <= 0.001) return 0;
+    return Math.pow(musicVol, 1.35) * 0.34;
+  }
+
+  function trackNode(node) {
+    activeMusicNodes.add(node);
+    node.onended = () => activeMusicNodes.delete(node);
+  }
+
+  function playPadChord(chord, durSec) {
+    if (!ctx || !musicBus) return;
+    const now = ctx.currentTime + 0.02;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(620, now);
+    lp.frequency.linearRampToValueAtTime(980, now + durSec * 0.45);
+    lp.frequency.linearRampToValueAtTime(560, now + durSec);
+
+    const chordEnv = ctx.createGain();
+    chordEnv.gain.setValueAtTime(0.0001, now);
+    chordEnv.gain.linearRampToValueAtTime(0.24, now + 0.85);
+    chordEnv.gain.setValueAtTime(0.22, now + durSec - 0.8);
+    chordEnv.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.4);
+
+    lp.connect(chordEnv);
+    chordEnv.connect(musicBus);
+
+    for (let i = 0; i < chord.notes.length; i++) {
+      const freq = chord.notes[i];
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'triangle';
+      o2.type = 'sine';
+      o1.frequency.setValueAtTime(freq, now);
+      o2.frequency.setValueAtTime(freq, now);
+      o1.detune.setValueAtTime(-5, now);
+      o2.detune.setValueAtTime(5, now);
+      const vg = ctx.createGain();
+      vg.gain.value = i === 0 ? 0.24 : 0.16;
+      o1.connect(vg);
+      o2.connect(vg);
+      vg.connect(lp);
+      trackNode(o1);
+      trackNode(o2);
+      o1.start(now);
+      o2.start(now);
+      o1.stop(now + durSec + 0.45);
+      o2.stop(now + durSec + 0.45);
+    }
+
+    // Мягкий глубокий бас
+    const bass = ctx.createOscillator();
+    const bassGain = ctx.createGain();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(chord.root, now);
+    bassGain.gain.setValueAtTime(0.0001, now);
+    bassGain.gain.linearRampToValueAtTime(0.32, now + 0.12);
+    bassGain.gain.exponentialRampToValueAtTime(0.0001, now + durSec * 0.92);
+    bass.connect(bassGain);
+    bassGain.connect(musicBus);
+    trackNode(bass);
+    bass.start(now);
+    bass.stop(now + durSec + 0.1);
+  }
+
+  function playPluckNote(freq, accent) {
+    if (!ctx || !musicBus || !delayNode) return;
+    const now = ctx.currentTime + 0.02;
+    const osc = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+
+    osc.type = 'triangle';
+    sub.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    sub.frequency.setValueAtTime(freq * 2, now);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2200, now);
+    lp.frequency.exponentialRampToValueAtTime(680, now + 0.55);
+
+    const peak = accent ? 0.14 : 0.085;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peak, now + 0.018);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+
+    const subGain = ctx.createGain();
+    subGain.gain.value = 0.18;
+
+    osc.connect(lp);
+    sub.connect(subGain);
+    subGain.connect(lp);
+    lp.connect(env);
+    env.connect(musicBus);
+    env.connect(delayNode);
+
+    trackNode(osc);
+    trackNode(sub);
+    osc.start(now);
+    sub.start(now);
+    osc.stop(now + 0.96);
+    sub.stop(now + 0.96);
+  }
+
+  function musicTick() {
+    if (!shouldPlayMusic() || !ctx || ctx.state !== 'running') return;
+    const chordIdx = Math.floor(stepIndex / 8) % CHORDS.length;
+    const stepInBar = stepIndex % 8;
+    const chord = CHORDS[chordIdx];
+
+    if (stepInBar === 0) {
+      playPadChord(chord, 3.24);
+    }
+    if (stepInBar % 2 === 0 || Math.random() > 0.35) {
+      const note = chord.arp[stepInBar];
+      const octaveBoost = stepIndex % 16 === 11 ? 2 : 1;
+      playPluckNote(note * octaveBoost, stepInBar === 0 || stepInBar === 4);
+    }
+    stepIndex++;
+  }
+
+  function shouldPlayMusic() {
+    return musicEnabled && winActive && musicVol > 0.001;
+  }
+
+  function stopMusicLoop(immediate) {
+    if (musicTimer) {
+      clearInterval(musicTimer);
+      musicTimer = null;
+    }
+    musicRunning = false;
+    if (!ctx || !musicBus) return;
+    const now = ctx.currentTime;
+    musicBus.gain.cancelScheduledValues(now);
+    if (immediate) {
+      musicBus.gain.setValueAtTime(0, now);
+    } else {
+      musicBus.gain.setTargetAtTime(0, now, 0.055);
+    }
+    clearTimeout(fadeStopTimer);
+    fadeStopTimer = setTimeout(() => {
+      if (musicRunning) return;
+      for (const n of Array.from(activeMusicNodes)) {
+        try { n.stop(); } catch (_) {}
+      }
+      activeMusicNodes.clear();
+    }, immediate ? 20 : 240);
+  }
+
+  function startMusicLoop() {
+    clearTimeout(fadeStopTimer);
+    if (!shouldPlayMusic()) return;
+    if (!createCtx()) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(() => {
+        if (shouldPlayMusic() && !musicRunning) startMusicLoop();
+      }).catch(() => {});
+      return;
+    }
+    const now = ctx.currentTime;
+    const tgt = targetMusicGain();
+    musicBus.gain.cancelScheduledValues(now);
+    musicBus.gain.setTargetAtTime(tgt, now, 0.28);
+
+    if (!musicRunning) {
+      musicRunning = true;
+      musicTick();
+      musicTimer = setInterval(musicTick, 405);
+    }
+  }
+
+  function updateMusicPlayback() {
+    if (shouldPlayMusic()) startMusicLoop();
+    else stopMusicLoop(false);
+  }
+
+  function decodeBase64DataUrl(dataUrl) {
+    const idx = String(dataUrl || '').indexOf(',');
+    if (idx < 0) return null;
+    const b64 = dataUrl.slice(idx + 1);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  async function loadMcSounds() {
+    if (mcLoaded) return;
+    mcLoaded = true;
+    if (typeof api === 'undefined' || typeof api.mcSounds !== 'function') return;
+    try {
+      const r = await api.mcSounds();
+      const map = r && r.ok ? r.data : r;
+      if (!map || typeof map !== 'object') return;
+      const c = createCtx();
+      if (!c) return;
+      await Promise.all(Object.entries(map).map(async ([name, url]) => {
+        if (!url) return;
+        try {
+          const ab = decodeBase64DataUrl(url);
+          if (!ab) return;
+          mcBuffers[name] = await c.decodeAudioData(ab);
+        } catch (_) {}
+      }));
+    } catch (_) {}
+  }
+
+  function playBuffer(buf, rate, gainVal) {
+    if (!ctx || !sfxBus || !buf) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.value = gainVal;
+    src.connect(g);
+    g.connect(sfxBus);
+    src.start(0);
+    return true;
+  }
+
+  function synthSfx(type, vol) {
+    if (!ctx || !sfxBus) return;
+    const now = ctx.currentTime;
+    if (type === 'click' || type === 'tab') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const f0 = type === 'tab' ? 520 : 320;
+      const f1 = type === 'tab' ? 680 : 165;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.032);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.16 * vol, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+      osc.connect(g);
+      g.connect(sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.045);
+      return;
+    }
+    if (type === 'pop') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.045);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.14 * vol, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+      osc.connect(g);
+      g.connect(sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.065);
+      return;
+    }
+    if (type === 'orb') {
+      const base = 660 * (0.9 + Math.random() * 0.24);
+      [0, 0.045].forEach((offset, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        const f = i === 0 ? base : base * 1.498;
+        osc.frequency.setValueAtTime(f, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(f * 1.06, now + offset + 0.12);
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.linearRampToValueAtTime(0.18 * vol, now + offset + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.16);
+        osc.connect(g);
+        g.connect(sfxBus);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.18);
+      });
+      return;
+    }
+    if (type === 'levelup') {
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        const t = now + i * 0.065;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.15 * vol, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+        osc.connect(g);
+        g.connect(sfxBus);
+        osc.start(t);
+        osc.stop(t + 0.26);
+      });
+    }
+  }
+
+  let queuedClick = null;
+
+  function playSfx(type = 'click') {
+    if (type !== 'click' && type !== 'tab' && queuedClick) {
+      clearTimeout(queuedClick);
+      queuedClick = null;
+    }
+    if (!sfxEnabled || sfxVol <= 0.001) return;
+    if (!createCtx()) return;
+    const run = () => {
+      const v = Math.pow(sfxVol, 1.1);
+      if (type === 'orb' && mcBuffers.orb) {
+        playBuffer(mcBuffers.orb, 0.78 + Math.random() * 0.42, 0.46 * v);
+        return;
+      }
+      if (type === 'levelup' && mcBuffers.levelup) {
+        playBuffer(mcBuffers.levelup, 1.0, 0.44 * v);
+        return;
+      }
+      if (type === 'pop' && (mcBuffers.pop || mcBuffers.click)) {
+        const b = mcBuffers.pop || mcBuffers.click;
+        playBuffer(b, mcBuffers.pop ? 1.0 : 1.18, 0.34 * v);
+        return;
+      }
+      if ((type === 'click' || type === 'tab') && mcBuffers.click) {
+        const rate = type === 'tab' ? 1.24 : (0.96 + Math.random() * 0.08);
+        playBuffer(mcBuffers.click, rate, (type === 'tab' ? 0.28 : 0.38) * v);
+        return;
+      }
+      synthSfx(type, v);
+    };
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(run).catch(() => {});
+    } else {
+      run();
+    }
+  }
+
+  function scheduleTap(type) {
+    if (queuedClick) clearTimeout(queuedClick);
+    queuedClick = setTimeout(() => {
+      queuedClick = null;
+      playSfx(type);
+    }, 0);
+  }
+
+  function syncSettings(s) {
+    if (!s) return;
+    musicEnabled = s.musicEnabled !== false;
+    sfxEnabled = s.sfxEnabled !== false;
+    const mv = Number(s.musicVolume);
+    const sv = Number(s.sfxVolume);
+    musicVol = Number.isFinite(mv) ? Math.max(0, Math.min(1, mv / 100)) : 0.35;
+    sfxVol = Number.isFinite(sv) ? Math.max(0, Math.min(1, sv / 100)) : 0.65;
+    updateMusicPlayback();
+  }
+
+  function setWindowActive(active) {
+    winActive = Boolean(active) && !document.hidden;
+    updateMusicPlayback();
+  }
+
+  function unlockOnGesture() {
+    createCtx();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().then(() => updateMusicPlayback()).catch(() => {});
+    } else {
+      updateMusicPlayback();
+    }
+  }
+
+  function init(initialSettings, initialActive) {
+    if (typeof initialActive === 'boolean') winActive = initialActive && !document.hidden;
+    syncSettings(initialSettings);
+    loadMcSounds();
+
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true, capture: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true, capture: true });
+    window.addEventListener('blur', () => setWindowActive(false));
+    window.addEventListener('focus', () => setWindowActive(true));
+    document.addEventListener('visibilitychange', () => setWindowActive(!document.hidden && document.hasFocus()));
+
+    if (typeof api !== 'undefined' && typeof api.onWinFocus === 'function') {
+      api.onWinFocus(({ active }) => setWindowActive(active));
+    }
+
+    // Глобальные звуки кликов и переключения вкладок
+    document.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('button, .btn, .rail, .pill-btn, input[type="checkbox"]') : null;
+      if (!btn || btn.disabled) return;
+      if (btn.classList.contains('play-go')) {
+        playSfx('orb');
+        return;
+      }
+      if (btn.classList.contains('rail')) {
+        scheduleTap('tab');
+        return;
+      }
+      scheduleTap('click');
+    }, true);
+  }
+
+  return { init, syncSettings, setWindowActive, playSfx };
+})();
+
 

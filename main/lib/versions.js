@@ -79,6 +79,67 @@ async function installFabricProfile(mc, loader) {
   return prof.id;
 }
 
+const FORGE_MAVEN = 'https://maven.minecraftforge.net/';
+const FORGE_PROMOS = 'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json';
+const KNOWN_FORGE = {
+  '1.8.9': '1.8.9-11.15.1.2318-1.8.9'
+};
+
+/** Устанавливает профиль Forge (1.8.9–1.12.2 из installer.jar) и возвращает versionId. */
+async function installForgeProfile(mc, forgeVer) {
+  let full = forgeVer && String(forgeVer).includes('.') ? String(forgeVer) : KNOWN_FORGE[mc];
+  if (!full) {
+    try {
+      const promos = await http.json(FORGE_PROMOS);
+      const map = (promos && promos.promos) || {};
+      const v = map[mc + '-recommended'] || map[mc + '-latest'];
+      if (v) full = mc === '1.8.9' ? (mc + '-' + v + '-1.8.9') : (mc + '-' + v);
+    } catch (_) {}
+  }
+  if (!full) throw new Error('Не найдена версия Forge для Minecraft ' + mc);
+  const expectedId = mc + '-forge' + full;
+  const cachedJson = P.versions(expectedId, expectedId + '.json');
+  const universalDest = P.libraries(...mavenPath('net.minecraftforge:forge:' + full).split('/'));
+  if (fs.existsSync(cachedJson) && fs.existsSync(universalDest) && fs.statSync(universalDest).size > 0) {
+    return expectedId;
+  }
+
+  const AdmZip = require('adm-zip');
+  const installerJar = P.shared('cache', 'forge-' + full + '-installer.jar');
+  if (!fs.existsSync(installerJar) || fs.statSync(installerJar).size === 0) {
+    const url = FORGE_MAVEN + 'net/minecraftforge/forge/' + full + '/forge-' + full + '-installer.jar';
+    await http.download(url, installerJar);
+  }
+  const zip = new AdmZip(installerJar);
+  const ipEntry = zip.getEntry('install_profile.json');
+  if (!ipEntry) throw new Error('Формат установщика Forge ' + full + ' не поддерживается');
+  const prof = JSON.parse(zip.readAsText(ipEntry).replace(/^\uFEFF/, ''));
+
+  if (prof.install && prof.install.filePath && prof.install.path) {
+    const uEntry = zip.getEntry(prof.install.filePath);
+    if (uEntry) {
+      const dest = P.libraries(...mavenPath(prof.install.path).split('/'));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, uEntry.getData());
+    }
+  }
+  if (!prof.versionInfo) {
+    throw new Error('Для Minecraft ' + mc + ' используй Fabric или DX Visuals — автоустановка современного Forge не требуется.');
+  }
+  const vInfo = Object.assign({}, prof.versionInfo);
+  if (Array.isArray(vInfo.libraries)) {
+    vInfo.libraries = vInfo.libraries.filter((l) => l && l.clientreq !== false).map((l) => {
+      if (!l.url) return l;
+      const cleanUrl = String(l.url).replace(/^https?:\/\/files\.minecraftforge\.net\/maven\/?/i, FORGE_MAVEN);
+      return Object.assign({}, l, { url: cleanUrl });
+    });
+  }
+  const verDir = P.versions(vInfo.id);
+  fs.mkdirSync(verDir, { recursive: true });
+  fs.writeFileSync(path.join(verDir, vInfo.id + '.json'), JSON.stringify(vInfo, null, 2));
+  return vInfo.id;
+}
+
 /** Скачивает version.json ванильной версии (если ещё нет) и возвращает его. */
 async function ensureVanillaJson(mc) {
   const f = P.versions(mc, mc + '.json');
@@ -165,6 +226,7 @@ function libraryFiles(version, env = {}) {
   const osn = osName(env.platform);
   for (const lib of version.libraries || []) {
     if (!allowed(lib.rules, env)) continue;
+    if (lib.clientreq === false) continue;
     const dl = lib.downloads || {};
     if (lib.natives && lib.natives[osn]) {
       const cls = lib.natives[osn].replace('${arch}', (env.arch || process.arch) === 'ia32' ? '32' : '64');
@@ -176,8 +238,15 @@ function libraryFiles(version, env = {}) {
       out.push({ path: dl.artifact.path, url: dl.artifact.url, sha1: dl.artifact.sha1, size: dl.artifact.size });
     } else if (!lib.natives) {
       const p = mavenPath(lib.name);
-      const base = (lib.url || 'https://libraries.minecraft.net/').replace(/\/?$/, '/');
-      out.push({ path: p, url: base + p });
+      const rawBase = lib.url ? String(lib.url).replace(/^https?:\/\/files\.minecraftforge\.net\/maven\/?/i, FORGE_MAVEN) : 'https://libraries.minecraft.net/';
+      const base = rawBase.replace(/\/?$/, '/');
+      const primary = base + p;
+      const fallbackUrls = [
+        'https://libraries.minecraft.net/' + p,
+        FORGE_MAVEN + p,
+        'https://repo1.maven.org/maven2/' + p
+      ].filter((u) => u !== primary);
+      out.push({ path: p, url: primary, fallbackUrls });
     }
   }
   return out;
@@ -423,7 +492,7 @@ function installCustomJar(jarPath, instDir, opts = {}) {
 }
 
 module.exports = {
-  osName, archName, allowed, manifest, listVersions, fabricLoaders, latestLoader, installFabricProfile,
+  osName, archName, allowed, manifest, listVersions, fabricLoaders, latestLoader, installFabricProfile, installForgeProfile,
   ensureVanillaJson, merge, resolve, libraryFiles, mavenPath, expandArgs, buildArgs, offlineUuid,
   inspectCustomJar, installCustomJar
 };

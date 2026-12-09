@@ -21,9 +21,9 @@ const skins = require('./lib/skins');
 const updater = require('./lib/updater');
 const ping = require('./lib/ping');
 const importers = require('./lib/importers');
-const packshare = require('./lib/packshare');
 const ai = require('./lib/ai');
 const crash = require('./lib/crash');
+const packshare = require('./lib/packshare');
 const I18N = require('../renderer/i18n');
 const T = (x) => I18N.T(x);
 
@@ -58,6 +58,11 @@ const DEFAULT_SETTINGS = {
   bgMediaType: '', // 'video' | 'image' | ''
   bgMediaName: '', // имя выбранного файла фона
   bgOpacity: 35, // прозрачность фонового медиа (5..100)
+  musicEnabled: true, // фоновая музыка в лаунчере
+  sfxEnabled: true, // звуковые эффекты интерфейса
+  musicVolume: 35, // громкость музыки (0..100)
+  sfxVolume: 65, // громкость эффектов (0..100)
+  darkx189Added: false,
   launchedBefore: false
 };
 
@@ -79,10 +84,11 @@ function syncInstanceMemory() {
   const darkxVers = CONFIG.darkxMcVersions || [];
   for (const inst of instances()) {
     const orig = String(inst.loaderOrigin || '').toLowerCase();
-    const isDx = orig === 'dx' || inst.kind === 'standard' || (inst.fabric && inst.darkx !== false && (!darkxVers.length || darkxVers.includes(inst.mc)));
+    const isDx = orig === 'dx' || inst.kind === 'standard' || ((inst.fabric || inst.forge) && inst.darkx !== false && (!darkxVers.length || darkxVers.includes(inst.mc)));
+    const isForge = !inst.fabric && (orig === 'forge' || !!inst.forge || (isDx && inst.mc === '1.8.9'));
     const loaderLabel = isDx
-      ? 'Fabric with integrated DX Mod'
-      : orig === 'forge'
+      ? (isForge ? 'Forge with integrated DX Mod' : 'Fabric with integrated DX Mod')
+      : isForge
         ? 'Forge'
         : orig === 'neoforge'
           ? 'NeoForge'
@@ -95,7 +101,7 @@ function syncInstanceMemory() {
       mc: inst.mc,
       mcUnderscore: String(inst.mc || '').replace(/\./g, '_'),
       modloader: loaderLabel,
-      loaderOrigin: inst.loaderOrigin || (isDx ? 'dx' : inst.fabric ? 'fabric' : 'vanilla'),
+      loaderOrigin: inst.loaderOrigin || (isDx ? 'dx' : isForge ? 'forge' : inst.fabric ? 'fabric' : 'vanilla'),
       lastPlayed: inst.lastPlayed || null
     });
   }
@@ -110,7 +116,7 @@ function effective() {
     memoryMb: s.memoryMb,
     jvmArgs: s.jvmArgs,
     msClientId: CONFIG.msClientId || accounts.OFFICIAL_MS_CLIENT_ID,
-    defaultMcVersion: CONFIG.defaultMcVersion || '',
+    defaultMcVersion: CONFIG.defaultMcVersion || '1.21.11',
     darkxClientUrl: CONFIG.darkxClientUrl || '',
     darkxClientUrls: CONFIG.darkxClientUrls || {},
     darkxClientFile: CONFIG.darkxClientFile || 'darkx-visuals.jar',
@@ -156,8 +162,13 @@ function snapshot() {
     root: P.root,
     defaultMc: CONFIG.defaultMcVersion,
     darkxVersions: CONFIG.darkxMcVersions || [],
-    update: updater.current
+    update: updater.current,
+    winActive: isWindowActive()
   };
+}
+
+function isWindowActive() {
+  return Boolean(win && !win.isDestroyed() && win.isFocused() && !win.isMinimized() && win.isVisible());
 }
 
 function boot() {
@@ -173,15 +184,27 @@ function boot() {
     });
   }
   const insts = instances();
+  const s = settings();
   if (!insts.length) {
     insts.push(
       { id: 'darkx', name: 'DarkX ' + CONFIG.defaultMcVersion, mc: CONFIG.defaultMcVersion, loaderOrigin: 'dx', fabric: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 3600000 },
-      { id: 'darkx-1-21-4', name: 'DarkX 1.21.4', mc: '1.21.4', loaderOrigin: 'dx', fabric: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 7200000 }
+      { id: 'darkx-1-21-4', name: 'DarkX 1.21.4', mc: '1.21.4', loaderOrigin: 'dx', fabric: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 7200000 },
+      { id: 'darkx-1-8-9', name: 'DarkX 1.8.9', mc: '1.8.9', loaderOrigin: 'dx', fabric: false, forge: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 10800000 }
     );
+    s.darkx189Added = true;
     store.save('instances');
-  } else if (insts.length === 1 && insts[0].id === 'darkx' && !insts.some((i) => i.mc === '1.21.4')) {
-    insts.push({ id: 'darkx-1-21-4', name: 'DarkX 1.21.4', mc: '1.21.4', loaderOrigin: 'dx', fabric: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 7200000 });
-    store.save('instances');
+  } else {
+    if (insts.length === 1 && insts[0].id === 'darkx' && !insts.some((i) => i.mc === '1.21.4')) {
+      insts.push({ id: 'darkx-1-21-4', name: 'DarkX 1.21.4', mc: '1.21.4', loaderOrigin: 'dx', fabric: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 7200000 });
+      store.save('instances');
+    }
+    if (!s.darkx189Added && !insts.some((i) => i.mc === '1.8.9' && (i.kind === 'standard' || i.darkx))) {
+      insts.push({ id: 'darkx-1-8-9', name: 'DarkX 1.8.9', mc: '1.8.9', loaderOrigin: 'dx', fabric: false, forge: true, darkx: true, memoryMb: 0, kind: 'standard', lastPlayed: Date.now() - 10800000 });
+      s.darkx189Added = true;
+      store.save('instances');
+    } else if (!s.darkx189Added) {
+      s.darkx189Added = true;
+    }
   }
   let dirtyInst = false;
   for (const i of insts) {
@@ -193,9 +216,13 @@ function boot() {
       delete i.loader;
       dirtyInst = true;
     }
+    if (i.mc === '1.8.9' && (i.loaderOrigin === 'dx' || i.darkx) && (i.fabric || !i.forge)) {
+      i.fabric = false;
+      i.forge = true;
+      dirtyInst = true;
+    }
   }
   if (dirtyInst) store.save('instances');
-  const s = settings();
   if (!Array.isArray(s.servers)) s.servers = [];
   if (s.selectedServer && !s.servers.find((x) => x.id === s.selectedServer)) s.selectedServer = null;
   if (!s.selectedAccount && accounts.list().length) s.selectedAccount = accounts.list()[0].id;
@@ -228,6 +255,13 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('closed', () => { win = null; });
+  const pushFocus = () => send('ev:win-focus', { active: isWindowActive() });
+  win.on('focus', pushFocus);
+  win.on('blur', pushFocus);
+  win.on('minimize', pushFocus);
+  win.on('restore', pushFocus);
+  win.on('show', pushFocus);
+  win.on('hide', pushFocus);
   // проверка обновлений лаунчера через несколько секунд после старта; при включённой автоустановке сразу ставим
   setTimeout(() => {
     try {
@@ -283,6 +317,90 @@ handle('state', () => snapshot());
 handle('win:min', () => win && win.minimize());
 handle('win:max', () => { if (win) win.isMaximized() ? win.unmaximize() : win.maximize(); });
 handle('win:close', () => win && win.close());
+handle('win:active', () => isWindowActive());
+
+const MC_SOUND_MAP = {
+  orb: ['minecraft/sounds/random/orb.ogg'],
+  click: ['minecraft/sounds/random/click.ogg', 'minecraft/sounds/ui/button/click1.ogg'],
+  levelup: ['minecraft/sounds/random/levelup.ogg'],
+  pop: ['minecraft/sounds/random/pop.ogg'],
+  toast: ['minecraft/sounds/ui/toast/in.ogg', 'minecraft/sounds/random/orb.ogg']
+};
+
+function candidateAssetRoots() {
+  const roots = [];
+  if (P && P.root) roots.push(path.join(P.root, 'assets'));
+  const appData = app.getPath('appData');
+  const home = app.getPath('home');
+  if (appData) {
+    roots.push(
+      path.join(appData, '.minecraft', 'assets'),
+      path.join(appData, 'PrismLauncher', 'assets'),
+      path.join(appData, 'LabyMod', 'assets'),
+      path.join(appData, '.tlauncher', 'legacy', 'Minecraft', 'assets')
+    );
+  }
+  if (home) {
+    roots.push(
+      path.join(home, '.minecraft', 'assets'),
+      path.join(home, 'Library', 'Application Support', 'minecraft', 'assets')
+    );
+  }
+  return Array.from(new Set(roots));
+}
+
+handle('audio:mcSounds', () => {
+  const out = {};
+  const need = Object.keys(MC_SOUND_MAP);
+  for (const assetsDir of candidateAssetRoots()) {
+    if (need.every((k) => out[k])) break;
+    const indexesDir = path.join(assetsDir, 'indexes');
+    const objectsDir = path.join(assetsDir, 'objects');
+    if (!fs.existsSync(indexesDir) || !fs.existsSync(objectsDir)) continue;
+    let indexFiles = [];
+    try {
+      indexFiles = fs.readdirSync(indexesDir)
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => {
+          const full = path.join(indexesDir, f);
+          let mtime = 0;
+          try { mtime = fs.statSync(full).mtimeMs || 0; } catch (_) {}
+          return { full, mtime };
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+    } catch (_) {
+      continue;
+    }
+    for (const idxFile of indexFiles) {
+      if (need.every((k) => out[k])) break;
+      let objs = null;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(idxFile.full, 'utf8'));
+        objs = parsed && parsed.objects;
+      } catch (_) {
+        continue;
+      }
+      if (!objs || typeof objs !== 'object') continue;
+      for (const key of need) {
+        if (out[key]) continue;
+        for (const soundPath of MC_SOUND_MAP[key]) {
+          const entry = objs[soundPath];
+          const hash = entry && entry.hash;
+          if (!hash || typeof hash !== 'string' || hash.length < 2) continue;
+          const objPath = path.join(objectsDir, hash.slice(0, 2), hash);
+          try {
+            const st = fs.statSync(objPath);
+            if (!st.isFile() || st.size <= 0 || st.size > 2 * 1024 * 1024) continue;
+            const buf = fs.readFileSync(objPath);
+            out[key] = 'data:audio/ogg;base64,' + buf.toString('base64');
+            break;
+          } catch (_) {}
+        }
+      }
+    }
+  }
+  return out;
+});
 
 handle('external', (url) => {
   if (!/^https:\/\//.test(String(url))) throw new Error('Только https-ссылки');
@@ -291,10 +409,14 @@ handle('external', (url) => {
 
 handle('settings:save', (patch) => {
   const s = settings();
-  const allowed = Object.keys(DEFAULT_SETTINGS).filter((k) => !['activeSkins', 'launchedBefore', 'servers', 'selectedServer'].includes(k));
+  const allowed = Object.keys(DEFAULT_SETTINGS).filter((k) => !['activeSkins', 'launchedBefore', 'darkx189Added', 'servers', 'selectedServer'].includes(k));
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) s[k] = patch[k];
   s.memoryMb = Math.max(512, Math.min(32768, Number(s.memoryMb) || 4096));
   if ('bgOpacity' in (patch || {})) s.bgOpacity = Math.max(5, Math.min(100, Math.round(Number(s.bgOpacity) || 35)));
+  if ('musicVolume' in (patch || {})) s.musicVolume = Math.max(0, Math.min(100, Math.round(Number(s.musicVolume))));
+  if ('sfxVolume' in (patch || {})) s.sfxVolume = Math.max(0, Math.min(100, Math.round(Number(s.sfxVolume))));
+  if ('musicEnabled' in (patch || {})) s.musicEnabled = Boolean(s.musicEnabled);
+  if ('sfxEnabled' in (patch || {})) s.sfxEnabled = Boolean(s.sfxEnabled);
   store.save('settings');
   if ('lang' in (patch || {})) I18N.setLang(s.lang);
   if ('proxy' in (patch || {})) applyProxy();
@@ -521,14 +643,19 @@ handle('inst:create', (o) => {
   const arr = instances();
   let uid = id, n = 1;
   while (arr.some((i) => i.id === uid)) uid = id + '-' + (++n);
-  const loaderType = o.loader || (o.darkx !== false && o.fabric ? 'dx' : o.fabric ? 'fabric' : 'vanilla');
+  const mc = String(o.mc);
+  const loaderType = o.loader || (o.darkx !== false && (o.fabric || o.forge) ? 'dx' : o.forge ? 'forge' : o.fabric ? 'fabric' : 'vanilla');
+  const isForge189 = mc === '1.8.9' && (loaderType === 'dx' || loaderType === 'forge' || !!o.forge);
+  const isFab = !isForge189 && (loaderType === 'dx' || loaderType === 'fabric' || !!o.fabric);
+  const isForge = loaderType === 'forge' || !!o.forge || isForge189;
   arr.push({
     id: uid,
     name,
-    mc: String(o.mc),
+    mc,
     loaderOrigin: loaderType,
-    fabric: loaderType === 'dx' || loaderType === 'fabric' || !!o.fabric,
-    darkx: loaderType === 'dx' || (o.darkx !== false && !!o.fabric),
+    fabric: isFab,
+    forge: isForge,
+    darkx: loaderType === 'dx' || (o.darkx !== false && (isFab || isForge189)),
     banner: o.banner || null,
     icon: o.icon || null,
     memoryMb: 0,
@@ -546,113 +673,6 @@ handle('inst:update', (id, patch) => {
   for (const k of ['name', 'memoryMb', 'jvmArgs', 'darkx', 'loaderOrigin', 'banner', 'icon']) if (k in patch) i[k] = patch[k];
   store.save('instances');
   return snapshot();
-});
-
-// ---- шаринг сборок (код DarkX Network + .dxpack)
-
-function uniqueInstanceId(name) {
-  const base = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pack';
-  const arr = instances();
-  let uid = base, n = 1;
-  while (arr.some((x) => x.id === uid)) uid = base + '-' + (++n);
-  return uid;
-}
-
-function currentAuthorName() {
-  const s = settings();
-  const acc = accounts.list().find((a) => a.id === s.selectedAccount) || accounts.list()[0];
-  return acc ? acc.name : '';
-}
-
-handle('pack:inspect', (instId) => {
-  const i = instances().find((x) => x.id === instId);
-  if (!i) throw new Error('Сборка не найдена');
-  return packshare.publicStats(packshare.inspectInstance(i));
-});
-
-handle('pack:exportFile', async (instId, opts) => {
-  const i = instances().find((x) => x.id === instId);
-  if (!i) throw new Error('Сборка не найдена');
-  const safeName = String(i.name || 'darkx-pack').replace(/[<>:"/\\|?*]+/g, '_').trim() || 'darkx-pack';
-  const r = await dialog.showSaveDialog(win, {
-    title: 'Сохранить сборку DarkX',
-    defaultPath: safeName + '.dxpack',
-    filters: [{ name: 'Сборка DarkX (.dxpack)', extensions: ['dxpack'] }]
-  });
-  if (r.canceled || !r.filePath) return null;
-  return packshare.exportFile(i, r.filePath, currentAuthorName(), opts || {}, (p) => send('ev:pack', p));
-});
-
-handle('pack:shareCode', async (instId, opts) => {
-  const i = instances().find((x) => x.id === instId);
-  if (!i) throw new Error('Сборка не найдена');
-  return packshare.publishCode(effective().firebaseUrl, i, currentAuthorName(), opts || {}, (p) => send('ev:pack', p));
-});
-
-handle('pack:pickFile', async () => {
-  const r = await dialog.showOpenDialog(win, {
-    title: 'Выбери файл сборки .dxpack',
-    properties: ['openFile'],
-    filters: [{ name: 'Сборка DarkX (.dxpack)', extensions: ['dxpack', 'zip'] }]
-  });
-  if (r.canceled || !r.filePaths.length) return null;
-  return packshare.inspectFile(r.filePaths[0]);
-});
-
-handle('pack:fetchCode', async (rawCode) => {
-  const info = await packshare.fetchCode(effective().firebaseUrl, rawCode);
-  const { _raw, ...pub } = info;
-  return pub;
-});
-
-handle('pack:importFile', async (filePath, customName) => {
-  const preview = packshare.inspectFile(filePath);
-  const name = String(customName || preview.name || 'Импорт').trim().slice(0, 32) || 'Импорт';
-  const uid = uniqueInstanceId(name);
-  const instDir = P.instance(uid);
-  const res = await packshare.importFromFile(filePath, instDir, (p) => send('ev:pack', p));
-  const loaderType = preview.loader || (preview.darkx ? 'dx' : preview.fabric ? 'fabric' : 'vanilla');
-  instances().push({
-    id: uid,
-    name,
-    mc: preview.mc,
-    loaderOrigin: loaderType,
-    fabric: loaderType === 'dx' || loaderType === 'fabric' || !!preview.fabric,
-    darkx: loaderType === 'dx' || !!preview.darkx,
-    banner: res.banner || null,
-    icon: res.icon || null,
-    memoryMb: 0,
-    kind: 'custom'
-  });
-  settings().selectedInstance = uid;
-  store.save('instances');
-  store.save('settings');
-  return { state: snapshot(), extracted: res.extracted, name };
-});
-
-handle('pack:importCode', async (rawCode, customName) => {
-  const preview = await packshare.fetchCode(effective().firebaseUrl, rawCode);
-  const name = String(customName || preview.name || 'Сборка').trim().slice(0, 32) || 'Сборка';
-  const uid = uniqueInstanceId(name);
-  const instDir = P.instance(uid);
-  const res = await packshare.importFromCode(effective().firebaseUrl, rawCode, instDir, (p) => send('ev:pack', p));
-  const loaderType = preview.loader || (preview.darkx ? 'dx' : preview.fabric ? 'fabric' : 'vanilla');
-  instances().push({
-    id: uid,
-    name,
-    mc: preview.mc,
-    loaderOrigin: loaderType,
-    fabric: loaderType === 'dx' || loaderType === 'fabric' || !!preview.fabric,
-    darkx: loaderType === 'dx' || !!preview.darkx,
-    banner: null,
-    icon: null,
-    memoryMb: 0,
-    kind: 'custom'
-  });
-  settings().selectedInstance = uid;
-  store.save('instances');
-  store.save('settings');
-  return { state: snapshot(), downloaded: res.downloaded, failed: res.failed, extracted: res.extracted, name };
 });
 
 handle('inst:pickImage', async (title) => {
@@ -830,6 +850,102 @@ handle('import:run', async (item, opts) => {
 
 handle('import:cancel', () => { if (importAbort) importAbort.abort(); });
 
+// ---- поделиться / импортировать сборку (код DarkX Network и файл .dxpack)
+function findInstanceOrThrow(id) {
+  const inst = instances().find((x) => x.id === id);
+  if (!inst) throw new Error('Сборка не найдена');
+  return inst;
+}
+
+handle('pack:summary', (id) => {
+  const inst = findInstanceOrThrow(id);
+  const r = packshare.summarizeInstance(P.instance(inst.id));
+  return { id: inst.id, name: inst.name, mc: inst.mc, counts: r.counts };
+});
+
+handle('pack:export', async (id) => {
+  const inst = findInstanceOrThrow(id);
+  const safeName = String(inst.name || 'darkx-pack').replace(/[<>:"/\\|?*]+/g, '_').trim() || 'darkx-pack';
+  const pick = await dialog.showSaveDialog(win, {
+    title: 'Экспортировать сборку DarkX (.dxpack)',
+    defaultPath: safeName + '.dxpack',
+    filters: [{ name: 'Сборка DarkX', extensions: ['dxpack'] }]
+  });
+  if (pick.canceled || !pick.filePath) return null;
+  return packshare.exportPackToFile(inst, P.instance(inst.id), pick.filePath, (p) => send('ev:pack', p));
+});
+
+handle('pack:publish', async (id) => {
+  const inst = findInstanceOrThrow(id);
+  return packshare.publishPackCode(inst, P.instance(inst.id), effective().firebaseUrl, (p) => send('ev:pack', p));
+});
+
+function registerImportedPack(manifest) {
+  const name = String(manifest.name || 'Сборка').trim().slice(0, 32) || 'Сборка';
+  const uid = freeInstanceId(name);
+  const supported = CONFIG.darkxMcVersions || [];
+  const mc = String(manifest.mc || CONFIG.defaultMcVersion);
+  const fabric = manifest.fabric !== false;
+  const inst = {
+    id: uid,
+    name,
+    mc,
+    fabric,
+    darkx: fabric && manifest.darkx !== false && (!supported.length || supported.includes(mc)),
+    memoryMb: 0,
+    kind: 'custom',
+    loaderOrigin: manifest.loaderOrigin || (fabric ? 'dx' : 'vanilla')
+  };
+  if (fabric && manifest.loader && /^\d+\.\d+/.test(String(manifest.loader))) inst.loader = String(manifest.loader);
+  return inst;
+}
+
+handle('pack:importCode', async (code) => {
+  const tmpId = 'dx-import-' + Date.now();
+  const tmpDir = P.instance(tmpId);
+  try {
+    const res = await packshare.importPackByCode(code, tmpDir, effective().firebaseUrl, (p) => send('ev:pack', p));
+    const inst = registerImportedPack(res.manifest);
+    const finalDir = P.instance(inst.id);
+    fs.rmSync(finalDir, { recursive: true, force: true });
+    fs.renameSync(tmpDir, finalDir);
+    instances().push(inst);
+    settings().selectedInstance = inst.id;
+    store.save('instances');
+    store.save('settings');
+    return { state: snapshot(), inst, downloaded: res.downloaded, configs: res.configs, failed: res.failed };
+  } catch (e) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    throw e;
+  }
+});
+
+handle('pack:importFile', async () => {
+  const pick = await dialog.showOpenDialog(win, {
+    title: 'Выбери файл сборки DarkX (.dxpack)',
+    properties: ['openFile'],
+    filters: [{ name: 'Сборка DarkX', extensions: ['dxpack', 'zip'] }]
+  });
+  if (pick.canceled || !pick.filePaths.length) return null;
+  const tmpId = 'dx-import-' + Date.now();
+  const tmpDir = P.instance(tmpId);
+  try {
+    const res = packshare.importPackFromFile(pick.filePaths[0], tmpDir, (p) => send('ev:pack', p));
+    const inst = registerImportedPack(res.manifest);
+    const finalDir = P.instance(inst.id);
+    fs.rmSync(finalDir, { recursive: true, force: true });
+    fs.renameSync(tmpDir, finalDir);
+    instances().push(inst);
+    settings().selectedInstance = inst.id;
+    store.save('instances');
+    store.save('settings');
+    return { state: snapshot(), inst, files: res.files };
+  } catch (e) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    throw e;
+  }
+});
+
 // ---- сервера для быстрого входа
 const serversOf = () => { const s = settings(); return s.servers || (s.servers = []); };
 
@@ -926,7 +1042,8 @@ const instById = (id) => {
 handle('mods:categories', (source) => modhub.categories(source, effective().curseforgeKey));
 handle('mods:search', (opts) => {
   const inst = opts.instance ? instances().find((x) => x.id === opts.instance) : null;
-  return modhub.search(Object.assign({}, opts, { mc: inst ? inst.mc : opts.mc, loader: 'fabric' }), effective().curseforgeKey);
+  const isForge = inst && (inst.forge || inst.loaderOrigin === 'forge' || (!inst.fabric && inst.mc === '1.8.9' && inst.loaderOrigin === 'dx'));
+  return modhub.search(Object.assign({}, opts, { mc: inst ? inst.mc : opts.mc, loader: isForge ? 'forge' : 'fabric' }), effective().curseforgeKey);
 });
 handle('mods:installed', (instId) => modhub.installed(instById(instId)));
 handle('mods:install', async (instId, ref) => {

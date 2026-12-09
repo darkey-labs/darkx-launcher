@@ -37,6 +37,7 @@ function setState(next) {
   S = next;
   applyAccent();
   applyBackground();
+  if (typeof DXAudio !== 'undefined') DXAudio.syncSettings(S.settings);
   renderHeader();
   renderPage();
 }
@@ -200,7 +201,8 @@ const instLabel = (inst) => (isStandard(inst) ? inst.mc + 'b' : inst.name);
 
 function instShort(inst) {
   if (isStandard(inst)) return 'DX Visuals';
-  return inst.mc + ' · ' + (inst.fabric ? 'Fabric' : 'Vanilla') + (inst.fabric && inst.darkx !== false && S.darkxVersions.includes(inst.mc) ? ' · DX' : '');
+  const lName = inst.fabric ? 'Fabric' : inst.forge ? 'Forge' : 'Vanilla';
+  return inst.mc + ' · ' + lName + ((inst.fabric || inst.forge) && inst.darkx !== false && S.darkxVersions.includes(inst.mc) ? ' · DX' : '');
 }
 
 function cover(inst, cls) {
@@ -581,17 +583,17 @@ function renderInstances(main) {
   h('img', { src: filterIcon, alt: '', class: 'w-6 h-6 object-contain pixel-img' }),
   svg('chevron', 18, 'text-ink'));
 
-  const importPackBtn = h('button', {
-    class: 'h-12 px-5 rounded-full bg-[#121214] hover:bg-[#1B1B1F] border border-line flex items-center gap-2 text-[14px] font-bold text-ink cursor-pointer transition-colors',
-    title: 'Импортировать сборку друга по коду DarkX или из файла .dxpack',
-    onclick: () => openImportPackModal()
-  }, h('span', { class: 'text-accent' }, svg('share', 17)), 'Импорт сборки');
-
   const jarBtn = h('button', {
     class: 'h-12 px-5 rounded-full bg-[#121214] hover:bg-[#1B1B1F] border border-line flex items-center gap-2 text-[14px] font-bold text-ink cursor-pointer transition-colors',
     title: 'Создать сборку из своего .JAR файла',
     onclick: () => openWizard('jar')
   }, h('span', { class: 'text-accent' }, svg('download', 18)), 'Свой .JAR');
+
+  const importPackBtn = h('button', {
+    class: 'h-12 px-5 rounded-full bg-[#121214] hover:bg-[#1B1B1F] border border-line flex items-center gap-2 text-[14px] font-bold text-ink cursor-pointer transition-colors',
+    title: 'Импортировать сборку по коду DX или из файла .dxpack',
+    onclick: () => openImportPackModal()
+  }, h('span', { class: 'text-accent' }, svg('share', 17)), 'Импорт сборки');
 
   const addBtn = h('button', {
     class: 'h-12 px-6 rounded-full bg-[#121214] hover:bg-[#1B1B1F] border border-line flex items-center gap-2.5 text-[16px] font-extrabold text-ink cursor-pointer transition-colors',
@@ -606,7 +608,7 @@ function renderInstances(main) {
       h('div', { class: 'absolute top-3 right-3 z-20 flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity' },
         h('button', {
           class: 'w-8 h-8 rounded-xl bg-black/70 backdrop-blur-md text-ink hover:text-accent grid place-items-center',
-          title: 'Поделиться сборкой (моды и ресурспаки)',
+          title: 'Поделиться сборкой',
           onclick: (e) => { e.stopPropagation(); openSharePackModal(i); }
         }, svg('share', 15)),
         h('button', {
@@ -614,7 +616,7 @@ function renderInstances(main) {
           title: 'Распаковать моды из архива',
           onclick: (e) => { e.stopPropagation(); unpackModsFromArchive(i); }
         }, svg('download', 15)),
-        i.fabric ? h('button', {
+        (i.fabric || i.forge) ? h('button', {
           class: 'w-8 h-8 rounded-xl bg-black/70 backdrop-blur-md text-ink hover:text-accent grid place-items-center',
           title: 'Моды сборки',
           onclick: async (e) => { e.stopPropagation(); const s = await act(api.saveSettings, { modsInstance: i.id }); if (s) { S = s; go('mods'); } }
@@ -664,6 +666,161 @@ function renderInstances(main) {
     h('div', { class: 'flex flex-wrap gap-7' }, cards)));
 }
 
+function fmtPackMb(bytes) {
+  const mb = (Number(bytes) || 0) / 1048576;
+  return mb < 0.1 ? '< 0.1 МБ' : mb.toFixed(1) + ' МБ';
+}
+
+function openSharePackModal(inst) {
+  const statusEl = h('div', { class: 'text-[12px] text-dim font-normal' }, 'Сканируем моды, ресурспаки, шейдеры и конфиги…');
+  const codeBox = h('div', { class: 'hidden flex-col gap-2 p-3 rounded-xl bg-black/60 border border-accent/40' });
+  const progEl = h('div', { class: 'text-[11px] text-dim hidden' });
+
+  const offProg = api.onPackProgress((p) => {
+    if (!p) return;
+    progEl.classList.remove('hidden');
+    progEl.textContent = (p.label || '') + (p.total > 1 ? ' (' + p.done + '/' + p.total + ')' : '');
+  });
+
+  const body = h('div', { class: 'flex flex-col gap-3' },
+    h('div', { class: 'text-[13px] font-bold text-ink' }, inst.name + ' · MC ' + inst.mc),
+    statusEl,
+    progEl,
+    codeBox,
+    h('div', { class: 'flex flex-col gap-2 pt-1' },
+      h('button', {
+        class: 'btn btn-accent w-full justify-center',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await call(api.packPublish, inst.id);
+            codeBox.textContent = '';
+            codeBox.classList.remove('hidden');
+            codeBox.classList.add('flex');
+            const copyBtn = h('button', {
+              class: 'btn btn-sm btn-accent',
+              onclick: () => {
+                navigator.clipboard.writeText(res.code).catch(() => {});
+                toast('Код ' + res.code + ' скопирован!', 'ok');
+              }
+            }, 'Копировать');
+            codeBox.append(
+              h('div', { class: 'flex items-center justify-between gap-2' },
+                h('span', { class: 'font-mono text-[18px] font-extrabold text-accent tracking-wider select-text' }, res.code),
+                copyBtn),
+              h('div', { class: 'text-[11px] text-dim font-normal' },
+                'Файлов с Modrinth: ' + res.resolved + ' · конфигов: ' + res.configs
+                + (res.unresolved && res.unresolved.length ? ' · локальных (только в .dxpack): ' + res.unresolved.length : ''))
+            );
+            toast('Код сборки готов: ' + res.code, 'ok');
+          } catch (_) {
+          } finally {
+            btn.disabled = false;
+            progEl.classList.add('hidden');
+          }
+        }
+      }, svg('share', 16), 'Поделиться кодом DarkX Network'),
+      h('button', {
+        class: 'btn w-full justify-center',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await call(api.packExport, inst.id);
+            if (res) toast('Сохранено в .dxpack (' + fmtPackMb(res.bytes) + ')', 'ok');
+          } catch (_) {
+          } finally {
+            btn.disabled = false;
+            progEl.classList.add('hidden');
+          }
+        }
+      }, svg('download', 16), 'Экспортировать полный архив (.dxpack)')
+    )
+  );
+
+  const close = modal('Поделиться сборкой', body, (c) => [
+    h('button', { class: 'btn', onclick: () => { offProg(); c(); } }, 'Закрыть')
+  ], 480);
+
+  act(api.packSummary, inst.id).then((sum) => {
+    if (!sum || !sum.counts) return;
+    const c = sum.counts;
+    statusEl.textContent = 'Модов: ' + c.mods + ' · Ресурспаков: ' + c.resourcepacks
+      + ' · Шейдеров: ' + c.shaderpacks + ' · Конфигов: ' + c.config + ' (' + fmtPackMb(c.totalBytes) + ')';
+  });
+  return close;
+}
+
+function openImportPackModal() {
+  const input = h('input', {
+    class: 'inp font-mono uppercase tracking-wider',
+    placeholder: 'DX-A7K29P',
+    maxlength: 12
+  });
+  const progEl = h('div', { class: 'text-[11px] text-dim hidden' });
+  const offProg = api.onPackProgress((p) => {
+    if (!p) return;
+    progEl.classList.remove('hidden');
+    progEl.textContent = (p.label || '') + (p.total > 1 ? ' (' + p.done + '/' + p.total + ')' : '');
+  });
+
+  const body = h('div', { class: 'flex flex-col gap-3' },
+    h('div', { class: 'text-[12px] text-dim font-normal' }, 'Вставь код сборки из DarkX Network или выбери файл .dxpack — установятся моды, ресурспаки, шейдеры и конфиги.'),
+    h('div', { class: 'flex gap-2' },
+      input,
+      h('button', {
+        class: 'btn btn-accent shrink-0',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          const code = input.value.trim();
+          if (!code) { toast('Введи код сборки (например DX-A7K29P)', 'bad'); return; }
+          btn.disabled = true;
+          try {
+            const res = await call(api.packImportCode, code);
+            if (res && res.state) {
+              setState(res.state);
+              toast('Сборка «' + res.inst.name + '» установлена! Скачано файлов: ' + res.downloaded, 'ok');
+              offProg();
+              closeModal();
+            }
+          } catch (_) {
+          } finally {
+            btn.disabled = false;
+            progEl.classList.add('hidden');
+          }
+        }
+      }, 'Загрузить')),
+    progEl,
+    h('div', { class: 'border-t border-line pt-3' },
+      h('button', {
+        class: 'btn w-full justify-center',
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await call(api.packImportFile);
+            if (res && res.state) {
+              setState(res.state);
+              toast('Сборка «' + res.inst.name + '» импортирована (' + res.files + ' файлов)', 'ok');
+              offProg();
+              closeModal();
+            }
+          } catch (_) {
+          } finally {
+            btn.disabled = false;
+            progEl.classList.add('hidden');
+          }
+        }
+      }, svg('folder', 16), 'Импортировать из файла (.dxpack)'))
+  );
+
+  modal('Импорт сборки', body, (c) => [
+    h('button', { class: 'btn', onclick: () => { offProg(); c(); } }, 'Закрыть')
+  ], 480);
+  setTimeout(() => input.focus(), 30);
+}
+
 function instanceContextMenu(ev, inst) {
   const fakeAnchor = {
     getBoundingClientRect: () => ({
@@ -684,10 +841,10 @@ function instanceContextMenu(ev, inst) {
       onclick: () => { close(); openSharePackModal(inst); }
     }, svg('share', 16, 'text-accent'), 'Поделиться сборкой'),
     h('button', {
-      class: 'flex items-center gap-3 p-2.5 rounded-xl text-left hover:bg-raise',
+      class: 'flex items-center gap-3 p-2.5 rounded-xl text-left font-bold text-accent hover:bg-raise',
       onclick: () => { close(); unpackModsFromArchive(inst); }
-    }, svg('download', 16, 'text-mute'), 'Распаковать моды из архива'),
-    inst.fabric ? h('button', {
+    }, svg('download', 16, 'text-accent'), 'Распаковать моды из архива'),
+    (inst.fabric || inst.forge) ? h('button', {
       class: 'flex items-center gap-3 p-2.5 rounded-xl text-left hover:bg-raise',
       onclick: async () => { close(); const s = await act(api.saveSettings, { modsInstance: inst.id }); if (s) { S = s; go('mods'); } }
     }, svg('puzzle', 16, 'text-mute'), 'Моды сборки') : null,
@@ -703,275 +860,6 @@ function instanceContextMenu(ev, inst) {
       }, svg('trash', 16), 'Удалить сборку')
     ] : null
   ], { width: 260 });
-}
-
-function fmtBytes(n) {
-  n = Number(n) || 0;
-  if (n < 1024) return n + ' Б';
-  if (n < 1048576) return (n / 1024).toFixed(1) + ' КБ';
-  return (n / 1048576).toFixed(n >= 10485760 ? 1 : 2) + ' МБ';
-}
-
-function openSharePackModal(inst) {
-  const opts = { mods: true, resourcepacks: true, shaderpacks: true, configs: false };
-  const body = h('div', { class: 'flex flex-col gap-4' },
-    h('div', { class: 'flex items-center gap-3 p-3 rounded-2xl bg-raise border border-line' },
-      instIconBadge(inst, 44, 14),
-      h('div', { class: 'min-w-0 flex-1' },
-        h('div', { class: 'text-[15px] font-extrabold truncate' }, inst.name),
-        h('div', { class: 'text-[12px] text-dim' }, 'Minecraft ' + inst.mc + ' · ' + instLoaderName(inst)))));
-
-  const listBox = h('div', { class: 'flex flex-col gap-2' },
-    h('div', { class: 'text-[12px] text-dim py-2' }, 'Считаем файлы сборки…'));
-  const progBox = h('div', { class: 'hidden flex flex-col gap-2 p-3 rounded-2xl bg-raise border border-line' });
-  const progText = h('div', { class: 'text-[12px] text-dim truncate' }, '');
-  const progBar = h('div', { class: 'h-full bg-accent rounded-full transition-[width] duration-200', style: 'width:0%' });
-  progBox.append(progText, h('div', { class: 'h-1.5 rounded-full bg-tile overflow-hidden' }, progBar));
-
-  const resultBox = h('div', { class: 'hidden flex flex-col gap-2.5 p-4 rounded-2xl bg-raise border border-accent/40' });
-  body.append(listBox, progBox, resultBox);
-
-  let busy = false;
-  let unsub = api.onPack ? api.onPack((p) => {
-    if (!p) return;
-    progBox.classList.remove('hidden');
-    progText.textContent = p.text || '';
-    progBar.style.width = Math.max(0, Math.min(100, Number(p.pct) || 0)) + '%';
-  }) : null;
-
-  const cleanup = () => { if (unsub) { unsub(); unsub = null; } };
-
-  const mkRow = (key, title, count, bytes) => {
-    const chk = h('input', { type: 'checkbox', class: 'accent-[rgb(var(--accent))] w-4 h-4 cursor-pointer' });
-    chk.checked = !!opts[key] && count > 0;
-    opts[key] = chk.checked;
-    chk.disabled = count === 0;
-    chk.onchange = () => { opts[key] = chk.checked; };
-    return h('label', {
-      class: 'flex items-center justify-between gap-3 p-2.5 rounded-xl bg-raise border border-line ' + (count ? 'cursor-pointer hover:border-line2' : 'opacity-50')
-    },
-      h('span', { class: 'flex items-center gap-2.5 min-w-0' },
-        chk,
-        h('span', { class: 'text-[13px] font-bold truncate' }, title)),
-      h('span', { class: 'text-[12px] text-dim shrink-0 tabular-nums' }, count + ' шт. · ' + fmtBytes(bytes)));
-  };
-
-  (async () => {
-    try {
-      const st = await call(api.packInspect, inst.id);
-      listBox.textContent = '';
-      listBox.append(
-        mkRow('mods', 'Моды (mods/)', st.modsCount, st.modsBytes),
-        mkRow('resourcepacks', 'Ресурспаки (resourcepacks/)', st.rpCount, st.rpBytes),
-        mkRow('shaderpacks', 'Шейдеры (shaderpacks/)', st.spCount, st.spBytes),
-        mkRow('configs', 'Конфиги и options.txt', st.cfgCount, st.cfgBytes)
-      );
-    } catch (e) {
-      listBox.textContent = '';
-      listBox.append(h('div', { class: 'text-[12px] text-bad' }, e.message || 'Не удалось просканировать сборку'));
-    }
-  })();
-
-  let btnCode, btnFile;
-  const setBusy = (v) => {
-    busy = v;
-    if (btnCode) btnCode.disabled = v;
-    if (btnFile) btnFile.disabled = v;
-  };
-
-  modal('Поделиться сборкой', body, (close) => {
-    const closeSafe = () => { cleanup(); close(); };
-    btnFile = h('button', {
-      class: 'btn',
-      onclick: async () => {
-        if (busy) return;
-        setBusy(true);
-        resultBox.classList.add('hidden');
-        try {
-          const r = await call(api.packExportFile, inst.id, opts);
-          if (r) {
-            toast('Файл .dxpack сохранён (' + fmtBytes(r.size) + ')', 'ok');
-            resultBox.textContent = '';
-            resultBox.classList.remove('hidden');
-            resultBox.append(
-              h('div', { class: 'text-[13px] font-bold text-ok flex items-center gap-2' }, svg('check', 16), 'Архив .dxpack сохранён'),
-              h('div', { class: 'text-[12px] text-dim break-all' }, r.path),
-              h('div', { class: 'text-[11px] text-mute' }, 'Отправь этот файл другу — он импортирует его за 1 клик через «Импорт сборки».')
-            );
-          }
-        } catch (_) { /* toast показан call() */ } finally { setBusy(false); }
-      }
-    }, svg('download', 15), 'Сохранить .dxpack');
-
-    btnCode = h('button', {
-      class: 'btn btn-accent',
-      onclick: async () => {
-        if (busy) return;
-        setBusy(true);
-        resultBox.classList.add('hidden');
-        try {
-          const r = await call(api.packShareCode, inst.id, opts);
-          resultBox.textContent = '';
-          resultBox.classList.remove('hidden');
-          const copyCode = async () => {
-            try { await navigator.clipboard.writeText(r.code); toast('Код ' + r.code + ' скопирован!', 'ok'); }
-            catch (_) { toast('Код сборки: ' + r.code, 'ok'); }
-          };
-          resultBox.append(
-            h('div', { class: 'text-[12px] font-bold text-accent' }, 'Код DarkX Network готов — отправь его другу:'),
-            h('div', { class: 'flex items-center gap-2' },
-              h('div', { class: 'flex-1 h-11 px-4 rounded-xl bg-black/70 border border-line flex items-center justify-center font-mono text-[20px] font-extrabold tracking-[0.18em] text-ink select-all' }, r.code),
-              h('button', { class: 'btn btn-accent !h-11 !px-4', onclick: copyCode }, svg('copy', 16), 'Копировать')),
-            h('div', { class: 'text-[11px] text-dim' },
-              'Modrinth: ' + r.modrinthCount + ' · кастомных файлов: ' + r.customCount
-              + (r.bundleHost ? ' (' + r.bundleHost + ')' : ''))
-          );
-          toast('Сборка опубликована: ' + r.code, 'ok');
-        } catch (_) { /* toast уже показан */ } finally { setBusy(false); }
-      }
-    }, svg('share', 15), 'Получить код DarkX');
-
-    return [
-      h('button', { class: 'btn', onclick: closeSafe }, 'Закрыть'),
-      btnFile,
-      btnCode
-    ];
-  }, 540);
-}
-
-function openImportPackModal() {
-  let mode = 'code'; // 'code' | 'file'
-  let preview = null;
-  let busy = false;
-
-  const codeInput = h('input', {
-    class: 'input flex-1 font-mono uppercase tracking-[0.12em]',
-    placeholder: 'DX-A7K9M2',
-    spellcheck: 'false'
-  });
-  const nameInput = h('input', { class: 'input w-full', placeholder: 'Название новой сборки' });
-  const previewBox = h('div', { class: 'hidden flex flex-col gap-3 p-3.5 rounded-2xl bg-raise border border-line' });
-  const progBox = h('div', { class: 'hidden flex flex-col gap-2 p-3 rounded-2xl bg-raise border border-line' });
-  const progText = h('div', { class: 'text-[12px] text-dim truncate' }, '');
-  const progBar = h('div', { class: 'h-full bg-accent rounded-full transition-[width] duration-200', style: 'width:0%' });
-  progBox.append(progText, h('div', { class: 'h-1.5 rounded-full bg-tile overflow-hidden' }, progBar));
-
-  let unsub = api.onPack ? api.onPack((p) => {
-    if (!p) return;
-    progBox.classList.remove('hidden');
-    progText.textContent = p.text || '';
-    progBar.style.width = Math.max(0, Math.min(100, Number(p.pct) || 0)) + '%';
-  }) : null;
-  const cleanup = () => { if (unsub) { unsub(); unsub = null; } };
-
-  let installBtn;
-  const renderPreview = () => {
-    previewBox.textContent = '';
-    if (!preview) {
-      previewBox.classList.add('hidden');
-      if (installBtn) installBtn.disabled = true;
-      return;
-    }
-    previewBox.classList.remove('hidden');
-    if (installBtn) installBtn.disabled = busy;
-    nameInput.value = preview.name || '';
-    const c = preview.counts || {};
-    const chips = [
-      'MC ' + preview.mc,
-      LOADER_NAMES[preview.loader] || preview.loader || 'Fabric',
-      'Модов: ' + (c.mods || 0),
-      'Ресурспаков: ' + (c.resourcepacks || 0)
-    ];
-    if (c.shaderpacks) chips.push('Шейдеров: ' + c.shaderpacks);
-    if (c.configs) chips.push('Конфигов: ' + c.configs);
-    previewBox.append(
-      h('div', { class: 'flex items-center justify-between gap-2' },
-        h('div', { class: 'text-[15px] font-extrabold truncate' }, preview.name),
-        preview.author ? h('span', { class: 'text-[11px] text-dim shrink-0' }, 'от ' + preview.author) : null),
-      h('div', { class: 'flex flex-wrap gap-1.5' }, chips.map((x) => h('span', { class: 'chip' }, x))),
-      h('div', { class: 'flex flex-col gap-1' },
-        h('div', { class: 'text-[11px] text-dim font-semibold' }, 'Название у тебя в лаунчере'),
-        nameInput)
-    );
-  };
-
-  const lookupCode = async () => {
-    if (busy || !codeInput.value.trim()) return;
-    busy = true;
-    try {
-      preview = await call(api.packFetchCode, codeInput.value.trim());
-      mode = 'code';
-      renderPreview();
-    } catch (_) {
-      preview = null;
-      renderPreview();
-    } finally { busy = false; renderPreview(); }
-  };
-
-  const pickFile = async () => {
-    if (busy) return;
-    try {
-      const info = await call(api.packPickFile);
-      if (!info) return;
-      preview = info;
-      mode = 'file';
-      renderPreview();
-    } catch (_) {}
-  };
-
-  codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') lookupCode(); });
-
-  const body = h('div', { class: 'flex flex-col gap-4' },
-    h('div', { class: 'flex flex-col gap-2' },
-      h('div', { class: 'text-[12px] font-bold text-dim' }, 'По коду DarkX Network'),
-      h('div', { class: 'flex gap-2' },
-        codeInput,
-        h('button', { class: 'btn btn-accent !px-4', onclick: lookupCode }, svg('search', 15), 'Найти'))),
-    h('div', { class: 'flex items-center gap-3' },
-      h('div', { class: 'h-px flex-1 bg-line' }),
-      h('span', { class: 'text-[11px] text-mute' }, 'или'),
-      h('div', { class: 'h-px flex-1 bg-line' })),
-    h('button', {
-      class: 'btn w-full justify-center',
-      onclick: pickFile
-    }, svg('folder', 16), 'Выбрать файл сборки (.dxpack)'),
-    previewBox,
-    progBox
-  );
-
-  setTimeout(() => codeInput.focus(), 40);
-
-  modal('Импорт сборки', body, (close) => {
-    const closeSafe = () => { cleanup(); close(); };
-    installBtn = h('button', {
-      class: 'btn btn-accent',
-      disabled: true,
-      onclick: async () => {
-        if (busy || !preview) return;
-        busy = true;
-        installBtn.disabled = true;
-        try {
-          const customName = nameInput.value.trim() || preview.name;
-          const res = mode === 'file'
-            ? await call(api.packImportFile, preview.filePath, customName)
-            : await call(api.packImportCode, preview.code, customName);
-          if (res && res.state) {
-            setState(res.state);
-            toast('Сборка «' + res.name + '» добавлена!', 'ok');
-            closeSafe();
-          }
-        } catch (_) {
-          busy = false;
-          installBtn.disabled = false;
-        }
-      }
-    }, svg('download', 15), 'Установить сборку');
-
-    return [
-      h('button', { class: 'btn', onclick: closeSafe }, 'Отмена'),
-      installBtn
-    ];
-  }, 500);
 }
 
 async function unpackModsFromArchive(inst) {
@@ -1020,7 +908,7 @@ function showUnpackArchiveReport(inst, res) {
         h('div', { class: 'flex flex-wrap gap-1.5 max-h-[110px] overflow-y-auto' },
           unpacked.map((m) => h('span', { class: 'chip' }, (m.name || m.fileName) + (m.version ? ' v' + m.version : ''))))) : null),
     (close) => [
-      inst.fabric && unpacked.length ? h('button', {
+      (inst.fabric || inst.forge) && unpacked.length ? h('button', {
         class: 'btn',
         onclick: async () => { close(); const s = await act(api.saveSettings, { modsInstance: inst.id }); if (s) { S = s; go('mods'); } }
       }, 'Открыть моды') : null,
@@ -1315,6 +1203,92 @@ function renderSettings(main) {
   const behavior = h('select', { class: 'input', onchange: (e) => save({ onLaunch: e.target.value }) },
     [['minimize', 'Свернуть лаунчер'], ['keep', 'Оставить открытым'], ['close', 'Закрыть лаунчер']].map(([v, t]) => h('option', { value: v, selected: s.onLaunch === v }, t)));
 
+  const musicOn = s.musicEnabled !== false;
+  const sfxOn = s.sfxEnabled !== false;
+  const curMusicVol = Math.max(0, Math.min(100, Math.round(Number.isFinite(Number(s.musicVolume)) ? Number(s.musicVolume) : 35)));
+  const curSfxVol = Math.max(0, Math.min(100, Math.round(Number.isFinite(Number(s.sfxVolume)) ? Number(s.sfxVolume) : 65)));
+
+  const musicCheck = h('input', {
+    type: 'checkbox',
+    checked: musicOn,
+    onchange: (e) => {
+      const enabled = e.target.checked;
+      S.settings.musicEnabled = enabled;
+      if (typeof DXAudio !== 'undefined') DXAudio.syncSettings(S.settings);
+      save({ musicEnabled: enabled });
+    }
+  });
+  const musicVolLabel = h('div', { class: 'text-accent font-bold w-16 text-right tabular-nums' }, curMusicVol + '%');
+  const musicRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '100',
+    step: '1',
+    value: String(curMusicVol),
+    class: 'flex-1 accent-[rgb(var(--accent))]',
+    oninput: (e) => {
+      const val = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+      S.settings.musicVolume = val;
+      musicVolLabel.textContent = val + '%';
+      if (typeof DXAudio !== 'undefined') DXAudio.syncSettings(S.settings);
+      save({ musicVolume: val });
+    }
+  });
+
+  const sfxCheck = h('input', {
+    type: 'checkbox',
+    checked: sfxOn,
+    onchange: (e) => {
+      const enabled = e.target.checked;
+      S.settings.sfxEnabled = enabled;
+      if (typeof DXAudio !== 'undefined') {
+        DXAudio.syncSettings(S.settings);
+        if (enabled) DXAudio.playSfx('orb');
+      }
+      save({ sfxEnabled: enabled });
+    }
+  });
+  const sfxVolLabel = h('div', { class: 'text-accent font-bold w-16 text-right tabular-nums' }, curSfxVol + '%');
+  const sfxRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '100',
+    step: '1',
+    value: String(curSfxVol),
+    class: 'flex-1 accent-[rgb(var(--accent))]',
+    oninput: (e) => {
+      const val = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+      S.settings.sfxVolume = val;
+      sfxVolLabel.textContent = val + '%';
+      if (typeof DXAudio !== 'undefined') DXAudio.syncSettings(S.settings);
+      save({ sfxVolume: val });
+    }
+  });
+
+  const soundCard = h('div', { class: 'card p-5 flex flex-col gap-4' },
+    h('div', { class: 'flex items-center justify-between gap-3' },
+      h('h3', {}, 'Звук'),
+      h('button', {
+        class: 'btn !py-1.5 !px-3 text-[12px]',
+        onclick: () => { if (typeof DXAudio !== 'undefined') DXAudio.playSfx('orb'); }
+      }, 'Проверить звук')),
+    h('div', { class: 'flex flex-col gap-2' },
+      h('label', { class: 'flex items-center justify-between gap-3 cursor-pointer' },
+        h('div', { class: 'flex items-center gap-3' },
+          musicCheck,
+          h('div', {},
+            h('div', { class: 'text-[13px] font-semibold' }, 'Фоновая музыка'),
+            h('div', { class: 'text-[11px] text-mute' }, 'Играет только когда окно лаунчера активно и не свёрнуто')))),
+      h('div', { class: 'flex items-center gap-4 pl-7' }, musicRange, musicVolLabel)),
+    h('div', { class: 'pt-2 border-t border-line flex flex-col gap-2' },
+      h('label', { class: 'flex items-center justify-between gap-3 cursor-pointer' },
+        h('div', { class: 'flex items-center gap-3' },
+          sfxCheck,
+          h('div', {},
+            h('div', { class: 'text-[13px] font-semibold' }, 'Звуковые эффекты'),
+            h('div', { class: 'text-[11px] text-mute' }, 'Отклик кнопок, уведомления и звуки Minecraft (сфера опыта и др.)')))),
+      h('div', { class: 'flex items-center gap-4 pl-7' }, sfxRange, sfxVolLabel)));
+
   main.append(h('div', { class: 'fade-in flex flex-col gap-6 max-w-3xl mx-auto' },
     h('h2', { class: 'text-[22px]' }, 'Настройки'),
     langCard(),
@@ -1322,6 +1296,7 @@ function renderSettings(main) {
       h('h3', {}, 'Внешний вид'),
       h('div', {}, h('label', { class: 'label' }, 'Акцентный цвет'), h('div', { class: 'flex gap-2 flex-wrap' }, swatches)),
       bgControlBlock),
+    soundCard,
     h('div', { class: 'card p-5 flex flex-col gap-4' },
       h('h3', {}, 'Игра'),
       h('div', {}, h('label', { class: 'label' }, 'Оперативная память'), h('div', { class: 'flex items-center gap-4' }, range, mem)),
@@ -1387,22 +1362,31 @@ async function init() {
   $('#w-max').onclick = () => api.win.max();
   $('#w-close').onclick = () => api.win.close();
 
-  const r = await api.state();
-  S = r.data;
-  applyLangStatic();
-  applyAccent();
-  applyBackground();
-  renderNav();
-  renderHeader();
-  renderPage();
-  loadReleases();
-  reloadSkins().then(() => renderHeader());
+  try {
+    const r = await api.state();
+    S = r.data;
+    applyLangStatic();
+    applyAccent();
+    applyBackground();
+    if (typeof DXAudio !== 'undefined') DXAudio.init(S.settings, S.winActive);
+    renderNav();
+    renderHeader();
+    renderPage();
+    loadReleases();
+    reloadSkins().then(() => renderHeader());
+  } finally {
+    if (typeof DXSplash !== 'undefined') DXSplash.hide(1550);
+  }
 
   rerollTitle(S.firstRun);
   api.onState(({ state }) => {
+    const prevState = S.state;
     S.state = state;
     if (state !== 'installing') progress = null;
-    if (state === 'running') consoleOpen = true;
+    if (state === 'running') {
+      consoleOpen = true;
+      if (prevState === 'installing' && typeof DXAudio !== 'undefined') DXAudio.playSfx('levelup');
+    }
     syncOverlay();
     if (page === 'play') renderPage();
   });
@@ -1415,6 +1399,7 @@ async function init() {
   api.onExit(({ code, stoppedByUser, crash }) => {
     pushLog('[launcher] игра завершилась' + (stoppedByUser ? ' (остановлена пользователем)' : ''));
     if (code !== 0 && !stoppedByUser) openCrashModal(crash, code);
+    else if (code === 0 && typeof DXAudio !== 'undefined') DXAudio.playSfx('orb');
   });
   api.onMod(({ text }) => {
     for (const b of document.querySelectorAll('[data-mod-btn]')) setText(b, text);
