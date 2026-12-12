@@ -1,0 +1,39 @@
+{
+  "appId": "dev.darkx.launcher.setup",
+  "productName": "DarkX Launcher Setup",
+  "directories": {
+    "output": "dist"
+  },
+  "files": [
+    "installer/**/*",
+    "assets/icon.png",
+    "assets/cover.jpg",
+    "assets/fonts/**/*",
+    "launcher.config.json",
+    "package.json",
+    "!installer/payload/app.zip"
+  ],
+  "extraResources": [
+    {
+      "from": "installer/payload",
+      "to": "payload"
+    }
+  ],
+  "extraMetadata": {
+    "main": "installer/main.js"
+  },
+  "portable": {
+    "artifactName": "DarkX-Launcher-Setup-${version}-${arch}.${ext}"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "build/icon.ico"
+  }
+}

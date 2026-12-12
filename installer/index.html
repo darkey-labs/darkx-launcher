@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Установка DarkX Launcher</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="setup-shell">
+    <header class="setup-header drag">
+      <div class="brand-col nodrag">
+        <div id="setup-logo" class="setup-logo" aria-hidden="true"></div>
+        <div class="disclaimer">НЕ СВЯЗАНЫ С MOJANG AB ИЛИ MICROSOFT.</div>
+      </div>
+      <div class="win-controls nodrag">
+        <button id="btn-min" class="win-btn" type="button" title="Свернуть" aria-label="Свернуть">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.25"/></svg>
+        </button>
+        <button id="btn-max" class="win-btn win-btn-dim" type="button" disabled aria-label="Развернуть">
+          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button id="btn-close" class="win-btn win-btn-close" type="button" title="Закрыть" aria-label="Закрыть">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.25"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="setup-stage" class="setup-stage"></main>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
